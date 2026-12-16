@@ -94,12 +94,17 @@ jobs:
       - name: The map window opens and stays open
         run: |
           $map = (Resolve-Path star-panel-windows\harvestable_map.html).Path
-          $p = Start-Process star-panel-windows\star-panel-map.exe "`"$map`"" -PassThru
-          if ($p.WaitForExit(15000)) { throw "star-panel-map.exe closed by itself with $($p.ExitCode)" }
+          $p = Start-Process star-panel-windows\star-panel-map.exe "`"$map`"" -PassThru -RedirectStandardError map.txt
+          if ($p.WaitForExit(15000)) {
+            $said = Get-Content map.txt -Raw
+            "::error::star-panel-map.exe closed by itself: $said"
+            exit 1
+          }
           Stop-Process -Id $p.Id -Force
       # Tells us the name of a detection, if there is one. Doesn't fail the build: GitHub's machines
       # may run without Defender, and a false alarm is Microsoft's to clear.
       - name: What Microsoft Defender says
+        if: ${{ !cancelled() }}
         continue-on-error: true
         run: |
           $tool = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
@@ -107,6 +112,7 @@ jobs:
           foreach ($f in 'star-panel-windows.zip', 'star-panel-windows\star-panel.exe', 'star-panel-windows\star-panel-map.exe') {
             $out = & $tool -Scan -ScanType 3 -DisableRemediation -File (Resolve-Path $f).Path | Out-String
             $out
+            "::notice::$f - $(($out.Trim() -split '\r?\n' | Select-Object -Last 4) -join ' / ')"
             "### $f", '', $out, '' >> $env:GITHUB_STEP_SUMMARY
           }
           exit 0

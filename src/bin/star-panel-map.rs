@@ -23,7 +23,12 @@ fn web_folder() -> Option<PathBuf> {
 fn file_url(p: &std::path::Path) -> String {
     // percent-encode what a path may contain that a URL can't
     let s = p.to_string_lossy().replace('\\', "/");
-    let mut out = String::from(if s.starts_with('/') { "file://" } else { "file:///" });
+    // Windows' long form (\\?\C:\..., \\?\UNC\server\...) isn't an address any web view or browser takes
+    let s = match s.strip_prefix("//?/") {
+        Some(rest) => rest.strip_prefix("UNC/").map(|u| format!("//{u}")).unwrap_or_else(|| rest.to_string()),
+        None => s,
+    };
+    let mut out = String::from(if s.starts_with("//") { "file:" } else if s.starts_with('/') { "file://" } else { "file:///" });
     for c in s.chars() {
         match c {
             ' ' => out.push_str("%20"),
@@ -88,4 +93,23 @@ fn main() -> wry::Result<()> {
             *control_flow = ControlFlow::Exit;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_url;
+    use std::path::Path;
+
+    #[test]
+    fn addresses_a_web_view_takes() {
+        let u = |p: &str| file_url(Path::new(p));
+        // what std::fs::canonicalize gives on Windows: until 1.1.0 this became file:////%3F/C:/...
+        assert_eq!(u(r"\\?\C:\Star Panel\harvestable_map.html"), "file:///C:/Star%20Panel/harvestable_map.html");
+        assert_eq!(u(r"\\?\UNC\nas\games\map.html"), "file://nas/games/map.html");
+        assert_eq!(u(r"C:\a#b\map.html"), "file:///C:/a%23b/map.html");
+        assert_eq!(u("/home/you/map.html"), "file:///home/you/map.html");
+        // a real file, through the same step as main()
+        let here = file_url(&std::fs::canonicalize("Cargo.toml").unwrap());
+        assert!(here.starts_with("file:///") && !here.contains("%3F"), "{here}");
+    }
 }
