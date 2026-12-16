@@ -15,11 +15,10 @@ state, and buttons that press the player's own key bindings.
 - iOS, internet access, Play Store release.
 - Map, refinery, blueprints, Wikelo, storage, voice, sound callouts.
 - A page editor. Pages are fixed in code.
-- Automatic PC discovery.
 
 ## Anti-goals
 - No macros or automation. One touch is one key binding, as Star-Panel does today.
-- Nobody else on the Wi-Fi can press keys without the pairing code.
+- Nobody else on the Wi-Fi can press keys without your approval on the PC.
 - No key stays held if the tablet drops off.
 
 ## Constraints
@@ -64,18 +63,27 @@ state, and buttons that press the player's own key bindings.
 - The screen stays on and full screen.
 
 ### Connection
-- WebSocket (`tungstenite`, already a dependency), default port 7943, only in `--tablet` mode.
-- Tablet to PC: auth, choose page, key down, key up, auto on/off, ping.
+- WebSocket (`tungstenite`, already a dependency), default port 7943, only while Tablet is on (off by default).
+- Tablet to PC: pair, auth, choose page, key down, key up, auto on/off, ping.
 - PC to tablet: protocol version, page layout, changed pictures, vitals, link status.
 - Key down/up names a key slot on the current page. The PC never accepts raw key codes.
 - A protocol version mismatch shows "update the PC" or "update the app".
 
-### Pairing
-- First run, the PC makes a random 16-character hex code, saves it in Star-Panel's settings
-  folder and prints it with its LAN address.
-- The app has its own keypad (0-9, A-F, dot) for address and code, and remembers both.
-- The PC sends a random nonce; the app answers with HMAC-SHA256(code, nonce) (`ring`).
-  Failed attempts are delayed.
+### Pairing: tap, compare, allow
+1. On the PC, turn on **Options > Tablet** in the Star-Panel window.
+2. Open the app. It finds the PC on your Wi-Fi by itself (UDP broadcast). Tap its name.
+3. Both screens show the same 4 digits. Click **Allow** on the PC.
+
+That is once per tablet. Afterwards the app connects by itself. Nothing is typed.
+
+- Underneath: the two sides agree on a long secret (X25519, `ring`). The tablet commits to
+  its key before seeing the PC's, so the 4 digits can't be forced to match. The secret is
+  never sent. Later connections prove it with HMAC-SHA256 over a random nonce.
+- The PC only accepts a new tablet while you are there to click Allow.
+  **Options > Tablet** lists paired tablets, with Forget.
+- If the app can't find the PC (some routers block broadcast), type the PC's IP address,
+  which the Tablet page shows. Then continue from step 3.
+- `--tablet` in a terminal does the same with a yes/no prompt.
 - Limit: traffic is not encrypted. Someone able to tamper with your Wi-Fi traffic could
   take over a live session. Fine for a home network, not for a shared one.
 
@@ -87,7 +95,7 @@ state, and buttons that press the player's own key bindings.
 ### Testing
 - `--tablet --demo`: canned telemetry, and key presses are logged, not sent. This lets the
   whole app be built and checked without the game.
-- Tests: auth accept and reject, held keys released on timeout, every page maps to valid
+- Tests: pairing and auth accept and reject, held keys released on timeout, every page maps to valid
   bezel buttons and tiles.
 - Final check is on your PC and tablet with the game running. That part cannot be done here.
 
