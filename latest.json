@@ -1,0 +1,18 @@
+{
+  "app": {
+    "version": "1.1.0",
+    "notes": "New Wikelo page: a checklist for each of 76 trades, so you have everything before you go. New Storage: save refinery yields with their quality, add gems and what you already own, and subtract materials when you craft. The craft view shows the minimum quality some blueprints need."
+  },
+  "data2": {
+    "pack": 4,
+    "format": 2,
+    "game": "PTU 5.0.205.6879",
+    "size": 444249
+  },
+  "data": {
+    "pack": 4,
+    "format": 1,
+    "game": "PTU 5.0.205.6879",
+    "size": 4840829
+  }
+}
