@@ -1,0 +1,112 @@
+# The Windows package, built from this source on GitHub's own machines, and tried on a real Windows.
+# Runs on every push to the source branch. The package is at the bottom of the run's page
+# (Artifacts, GitHub login needed). It can be checked against this source with
+#   gh attestation verify star-panel-windows.zip --repo Narack1735/Star-Panel
+name: Windows package
+
+on:
+  push:
+    branches: [source]
+  pull_request:
+    branches: [source]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_VERSION: 1.100.1 # as packaging/linux/builder/Containerfile
+  CARGO_TERM_COLOR: never
+
+jobs:
+  package:
+    name: Build the package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write # the two below: to sign where the package came from
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Windows compiler
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target x86_64-pc-windows-gnu
+          rustup default "$RUST_VERSION"
+      - name: Build and package
+        run: tools/package_windows.sh
+      - name: Checksum
+        working-directory: dist
+        run: sha256sum star-panel-windows.zip | tee star-panel-windows.zip.sha256 >> "$GITHUB_STEP_SUMMARY"
+      - name: Sign where it came from
+        if: github.event_name == 'push'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/star-panel-windows.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: star-panel-windows
+          path: |
+            dist/star-panel-windows.zip
+            dist/star-panel-windows.zip.sha256
+          if-no-files-found: error
+
+  tests:
+    name: Tests on Windows
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Keep line endings as they are
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: |
+          rustup toolchain install $env:RUST_VERSION --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup default $env:RUST_VERSION
+      - name: Tests
+        run: cargo test --locked
+
+  try:
+    name: Try the package on Windows
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: star-panel-windows
+      - name: Unpack
+        run: Expand-Archive star-panel-windows.zip -DestinationPath .
+      - name: The program starts
+        run: |
+          $p = Start-Process star-panel-windows\star-panel.exe --help -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode) { throw "star-panel.exe ended with $($p.ExitCode)" }
+      - name: The map window opens and stays open
+        run: |
+          $map = (Resolve-Path star-panel-windows\harvestable_map.html).Path
+          $p = Start-Process star-panel-windows\star-panel-map.exe "`"$map`"" -PassThru
+          if ($p.WaitForExit(15000)) { throw "star-panel-map.exe closed by itself with $($p.ExitCode)" }
+          Stop-Process -Id $p.Id -Force
+      # Tells us the name of a detection, if there is one. Doesn't fail the build: GitHub's machines
+      # may run without Defender, and a false alarm is Microsoft's to clear.
+      - name: What Microsoft Defender says
+        continue-on-error: true
+        run: |
+          $tool = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          & $tool -SignatureUpdate
+          foreach ($f in 'star-panel-windows.zip', 'star-panel-windows\star-panel.exe', 'star-panel-windows\star-panel-map.exe') {
+            $out = & $tool -Scan -ScanType 3 -DisableRemediation -File (Resolve-Path $f).Path | Out-String
+            $out
+            "### $f", '', $out, '' >> $env:GITHUB_STEP_SUMMARY
+          }
+          exit 0

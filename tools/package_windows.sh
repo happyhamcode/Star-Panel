@@ -6,7 +6,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$here"
-cargo build --release --target x86_64-pc-windows-gnu
+cargo build --locked --release --target x86_64-pc-windows-gnu
 out="$here/dist/star-panel-windows"
 rm -rf "$out" && mkdir -p "$out/tools" "$out/data"
 cp target/x86_64-pc-windows-gnu/release/star-panel.exe "$out/"
