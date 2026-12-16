@@ -66,7 +66,7 @@ state, and buttons that press the player's own key bindings.
 - WebSocket (`tungstenite`, already a dependency), default port 7943, only while Tablet is on (off by default).
 - Tablet to PC: pair, auth, choose page, key down, key up, auto on/off, ping.
 - PC to tablet: protocol version, page layout, changed pictures, vitals, link status.
-- Key down/up names a key slot on the current page. The PC never accepts raw key codes.
+- Key down/up names a page and a key slot; a press for a page no longer shown is ignored. The PC never accepts raw key codes.
 - A protocol version mismatch shows "update the PC" or "update the app".
 
 ### Pairing: tap, compare, allow
