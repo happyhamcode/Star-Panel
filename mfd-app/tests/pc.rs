@@ -131,10 +131,13 @@ fn a_pc_that_forgot_us_is_not_retried() {
     let (cmd, events) = app(&dir);
     cmd.send(Cmd::Connect(addr(port))).unwrap();
     until(&events, "connected", connected);
+    let saved = std::fs::read(dir.join("pcs.json")).unwrap();
     drop(server);
     std::fs::remove_file(config.join("star-panel/tablets.json")).expect("the PC's paired list");
     let _server = pc(port, &config);
     until(&events, "forgotten", |e| matches!(e, Event::Forgotten));
+    // anyone can claim to have forgotten us: the secret stays until a new pairing succeeds
+    assert_eq!(std::fs::read(dir.join("pcs.json")).unwrap(), saved);
     while let Ok(e) = events.recv_timeout(Duration::from_secs(5)) {
         assert!(!matches!(e, Event::Code(_) | Event::Connected(_) | Event::Forgotten), "it tried again");
     }
@@ -182,4 +185,52 @@ fn a_held_key_is_let_go_when_the_screens_go_quiet() {
         assert!(!wait_for("release", 100), "let go while the screen was alive");
     }
     assert!(wait_for("release", 2000), "still held");
+}
+
+/// Someone else on the network answering under our PC's name gets no proof out of us, and can't
+/// make us drop what we know about the real one.
+#[test]
+fn a_pc_that_cannot_prove_itself_is_told_nothing() {
+    use mfd_proto::{decode, encode};
+    let (port, config, dir) = (free_port(), folder("fake-pc"), folder("fake-app"));
+    let server = pc(port, &config);
+    let (cmd, events) = app(&dir);
+    cmd.send(Cmd::Connect(addr(port))).unwrap();
+    let seen = until(&events, "connected", connected);
+    let Some(Event::Connected(name)) = seen.last() else { unreachable!() };
+    let name = name.clone();
+    cmd.send(Cmd::Disconnect).unwrap();
+    drop(server);
+    let saved = std::fs::read(dir.join("pcs.json")).unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let fake = listener.local_addr().unwrap();
+    let (got, heard) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut ws = tungstenite::accept(listener.accept().unwrap().0).unwrap();
+        let _hello = ws.read().unwrap();
+        let hello = ToTablet::Hello { version: mfd_proto::VERSION, pc: name, nonce: [1; 32], proof: Some([0; 32]) };
+        ws.send(tungstenite::Message::Binary(encode(&hello))).unwrap();
+        while let Ok(m) = ws.read() {
+            if let tungstenite::Message::Binary(b) = m {
+                let _ = got.send(decode::<ToPc>(&b));
+            }
+        }
+    });
+    cmd.send(Cmd::Connect(fake)).unwrap();
+    until(&events, "unproven", |e| matches!(e, Event::Unproven));
+    while let Ok(m) = heard.recv_timeout(Duration::from_secs(1)) {
+        assert!(matches!(m, Ok(ToPc::Ping)), "told it {m:?}");
+    }
+    assert_eq!(std::fs::read(dir.join("pcs.json")).unwrap(), saved);
+}
+
+#[test]
+fn an_address_that_does_not_answer_is_reported() {
+    let (_cmd, events) = {
+        let (cmd, events) = app(&folder("nobody-app"));
+        cmd.send(Cmd::Connect(addr(free_port()))).unwrap();
+        (cmd, events)
+    };
+    until(&events, "unreachable", |e| matches!(e, Event::Unreachable(_)));
 }

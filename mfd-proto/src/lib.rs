@@ -65,7 +65,7 @@ pub struct Slot(pub u8);
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum ToPc {
-    Hello { version: u32, device: [u8; 16], name: String },
+    Hello { version: u32, device: [u8; 16], name: String, nonce: [u8; 32] },
     PairCommit([u8; 32]),
     PairReveal([u8; 32]),
     Auth([u8; 32]),
@@ -78,7 +78,8 @@ pub enum ToPc {
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum ToTablet {
-    Hello { version: u32, pc: String, nonce: [u8; 32], paired: bool },
+    /// `proof` is there when the PC knows this tablet.
+    Hello { version: u32, pc: String, nonce: [u8; 32], proof: Option<[u8; 32]> },
     PairKey([u8; 32]),
     PairResult(bool),
     AuthResult(bool),
@@ -115,7 +116,7 @@ mod tests {
     #[test]
     fn every_message_round_trips() {
         let up = [
-            ToPc::Hello { version: VERSION, device: [7; 16], name: "Tab".into() },
+            ToPc::Hello { version: VERSION, device: [7; 16], name: "Tab".into(), nonce: [6; 32] },
             ToPc::PairCommit([1; 32]),
             ToPc::PairReveal([2; 32]),
             ToPc::Auth([3; 32]),
@@ -129,7 +130,7 @@ mod tests {
             assert_eq!(decode::<ToPc>(&encode(&m)).unwrap(), m);
         }
         let down = [
-            ToTablet::Hello { version: VERSION, pc: "rig".into(), nonce: [4; 32], paired: true },
+            ToTablet::Hello { version: VERSION, pc: "rig".into(), nonce: [4; 32], proof: Some([8; 32]) },
             ToTablet::PairKey([5; 32]),
             ToTablet::PairResult(true),
             ToTablet::AuthResult(false),

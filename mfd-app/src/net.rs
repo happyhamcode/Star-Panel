@@ -6,8 +6,9 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
-use mfd_proto::pairing::{check_code, commit, mac, Ephemeral, Secret, DISCOVER, HERE};
+use mfd_proto::pairing::{check_code, commit, random, Ephemeral, Secret, Session, DISCOVER, HERE};
 use mfd_proto::{decode, encode, PageId, Slot, ToPc, ToTablet, PORT, VERSION};
+use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
 
 use crate::store::{Saved, SavedPc};
@@ -28,6 +29,10 @@ pub enum Event {
     Connected(String),
     Denied,
     Forgotten,
+    /// the address the user picked didn't answer
+    Unreachable(SocketAddr),
+    /// it uses a known PC's name but doesn't hold the secret
+    Unproven,
     Version { pc: u32 },
     Lost,
     Msg(ToTablet),
@@ -46,8 +51,8 @@ pub fn spawn(dir: PathBuf, wake: impl Fn() + Send + 'static) -> (Sender<Cmd>, Re
     let (events, event_rx) = channel();
     std::thread::spawn(move || {
         let saved = Saved::load(&dir);
-        let target = saved.pcs.first().map(|p| p.addr);
-        Net { dir, saved, cmds, events, wake: Box::new(wake), target, lost: false }.run();
+        let home = saved.pcs.first().map(|p| p.addr);
+        Net { dir, saved, cmds, events, wake: Box::new(wake), target: home, home, asked: false, told: false }.run();
     });
     (cmd_tx, event_rx)
 }
@@ -70,9 +75,23 @@ struct Net {
     cmds: Receiver<Cmd>,
     events: Sender<Event>,
     wake: Box<dyn Fn() + Send>,
+    /// the address to dial next
     target: Option<SocketAddr>,
-    /// the last connection dropped: keep trying, and look for the PC at a new address
-    lost: bool,
+    /// where the PC we're after was picked or last proved itself
+    home: Option<SocketAddr>,
+    /// the user tapped it and it hasn't signed us in yet
+    asked: bool,
+    /// and they haven't yet heard that it is not working
+    told: bool,
+}
+
+/// After a failure: home, or the address the network now gives for that PC, turn about, so that
+/// someone else answering under its name can't keep us away from it.
+fn retry(tried: SocketAddr, home: SocketAddr, moved: Option<SocketAddr>) -> SocketAddr {
+    match moved {
+        Some(moved) if tried == home => moved,
+        _ => home,
+    }
 }
 
 /// The next message, if there is one.
@@ -90,12 +109,18 @@ fn send(ws: &mut Socket, m: &ToPc) -> Result<(), End> {
     ws.send(Message::Binary(encode(m))).map_err(|_| End::Lost)
 }
 
+fn seal(ws: &mut Socket, link: &mut Session, m: &ToPc) -> Result<(), End> {
+    ws.send(Message::Binary(link.seal(encode(m)))).map_err(|_| End::Lost)
+}
+
 fn open(addr: SocketAddr) -> Option<Socket> {
     let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).ok()?;
     stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
     stream.set_write_timeout(Some(Duration::from_secs(2))).ok()?;
     let _ = stream.set_nodelay(true); // a key press shouldn't wait to be bundled
-    let (ws, _) = tungstenite::client(format!("ws://{addr}"), stream).ok()?;
+    // a page of pictures is small; nothing the PC sends needs more
+    let config = WebSocketConfig { max_message_size: Some(4 << 20), max_frame_size: Some(4 << 20), ..Default::default() };
+    let (ws, _) = tungstenite::client::client_with_config(format!("ws://{addr}"), stream, Some(config)).ok()?;
     ws.get_ref().set_read_timeout(Some(Duration::from_millis(20))).ok()?;
     Some(ws)
 }
@@ -112,9 +137,10 @@ impl Net {
         loop {
             match self.cmds.try_recv() {
                 Ok(Cmd::Connect(addr)) => {
-                    (self.target, self.lost, next_try) = (Some(addr), false, Instant::now());
+                    self.pick(addr);
+                    next_try = Instant::now();
                 }
-                Ok(Cmd::Discover) => self.discover(),
+                Ok(Cmd::Discover) => drop(self.discover()),
                 Ok(Cmd::Disconnect) => self.target = None,
                 Ok(Cmd::Send(_) | Cmd::Holding) => {} // nobody to send it to
                 Err(TryRecvError::Disconnected) => return,
@@ -123,44 +149,55 @@ impl Net {
             let Some(addr) = self.target.filter(|_| Instant::now() >= next_try) else { continue };
             match self.connection(addr) {
                 End::Lost => {
-                    self.lost = true;
+                    if self.asked && self.home == Some(addr) && std::mem::take(&mut self.told) {
+                        self.emit(Event::Unreachable(addr));
+                    }
                     next_try = Instant::now() + RETRY;
-                    self.discover(); // the PC may have a new address
+                    let moved = self.discover(); // the PC may have a new address
+                    self.target = self.home.map(|home| retry(addr, home, moved));
                 }
-                End::Stop => (self.target, self.lost) = (None, false),
-                End::Switch(addr) => (self.target, self.lost, next_try) = (Some(addr), false, Instant::now()),
+                End::Stop => self.target = None,
+                End::Switch(addr) => {
+                    self.pick(addr);
+                    next_try = Instant::now();
+                }
             }
         }
     }
 
-    /// Ask the network who is there. A PC we know, seen at a new address while we're trying to get
-    /// back to it, becomes the one to try.
-    fn discover(&mut self) {
-        let Ok(udp) = UdpSocket::bind("0.0.0.0:0") else { return };
-        if udp.set_broadcast(true).is_err() || udp.set_read_timeout(Some(Duration::from_millis(200))).is_err() {
-            return;
-        }
+    fn pick(&mut self, addr: SocketAddr) {
+        (self.target, self.home, self.asked, self.told) = (Some(addr), Some(addr), true, true);
+    }
+
+    /// Ask the network who is there. Returns another address answering under the name of the PC
+    /// we're after.
+    fn discover(&mut self) -> Option<SocketAddr> {
+        let udp = UdpSocket::bind("0.0.0.0:0").ok()?;
+        udp.set_broadcast(true).ok()?;
+        udp.set_read_timeout(Some(Duration::from_millis(200))).ok()?;
         let _ = udp.send_to(DISCOVER, ("255.255.255.255", PORT));
         let until = Instant::now() + LOOK;
-        let mut buf = [0; 128];
+        let mut buf = [0; 256];
+        let mut moved = None;
         while Instant::now() < until {
             let Ok((n, addr)) = udp.recv_from(&mut buf) else { continue };
             let Some(name) = buf[..n].strip_prefix(HERE) else { continue };
             let name = String::from_utf8_lossy(name).into_owned();
-            let current = self.saved.pcs.iter().find(|p| Some(p.addr) == self.target);
-            if self.lost && current.is_some_and(|p| p.name == name) {
-                self.target = Some(addr);
+            let ours = self.saved.pcs.iter().find(|p| Some(p.addr) == self.home);
+            if Some(addr) != self.home && ours.is_some_and(|p| p.name == name) {
+                moved = Some(addr);
             }
             self.emit(Event::Found { name, addr });
         }
+        moved
     }
 
     /// One connection, from dialling to the end of it.
     fn connection(&mut self, addr: SocketAddr) -> End {
         let Some(mut ws) = open(addr) else { return End::Lost };
         match self.sign_in(&mut ws, addr) {
-            Ok(()) => {
-                let end = self.session(&mut ws);
+            Ok(link) => {
+                let end = self.session(&mut ws, link);
                 if !matches!(end, End::Stop) {
                     self.emit(Event::Lost);
                 }
@@ -173,7 +210,7 @@ impl Net {
     }
 
     /// The next message while signing in; the app can still call it off.
-    fn expect(&mut self, ws: &mut Socket, wait: Duration) -> Result<ToTablet, End> {
+    fn expect(&mut self, ws: &mut Socket, wait: Duration, ping: bool) -> Result<ToTablet, End> {
         let until = Instant::now() + wait;
         let mut pinged = Instant::now();
         while Instant::now() < until {
@@ -182,7 +219,7 @@ impl Net {
                 Ok(Cmd::Connect(addr)) => return Err(End::Switch(addr)),
                 _ => {}
             }
-            if pinged.elapsed() >= PING {
+            if ping && pinged.elapsed() >= PING {
                 pinged = Instant::now();
                 send(ws, &ToPc::Ping)?;
             }
@@ -193,34 +230,45 @@ impl Net {
         Err(End::Lost)
     }
 
-    fn sign_in(&mut self, ws: &mut Socket, addr: SocketAddr) -> Result<(), End> {
-        send(ws, &ToPc::Hello { version: VERSION, device: self.saved.device, name: tablet_name() })?;
-        let ToTablet::Hello { version, pc, nonce, paired } = self.expect(ws, REPLY)? else { return Err(End::Lost) };
+    fn sign_in(&mut self, ws: &mut Socket, addr: SocketAddr) -> Result<Session, End> {
+        let mine = random::<32>();
+        send(ws, &ToPc::Hello { version: VERSION, device: self.saved.device, name: tablet_name(), nonce: mine })?;
+        let ToTablet::Hello { version, pc, nonce, proof } = self.expect(ws, REPLY, true)? else { return Err(End::Lost) };
         if version != VERSION {
             self.emit(Event::Version { pc: version });
             return Err(End::Stop);
         }
         let known = self.saved.pcs.iter().find(|p| p.name == pc).map(|p| p.secret);
         let secret = match known {
-            Some(secret) if paired => Secret(secret),
-            Some(_) => return Err(self.forgotten(&pc)),
+            Some(secret) => match proof.map(|p| (p, Session::new(&Secret(secret), &nonce, &mine))) {
+                Some((p, link)) if link.pc_proved(&p) => Secret(secret),
+                Some(_) => {
+                    if std::mem::take(&mut self.told) {
+                        self.emit(Event::Unproven);
+                    }
+                    return Err(End::Lost);
+                }
+                // it says it has forgotten us: pair again only if the user asked for this PC
+                None if self.asked => self.pair(ws)?,
+                None => return Err(self.forgotten()),
+            },
             None => self.pair(ws)?,
         };
-        send(ws, &ToPc::Auth(mac(&secret, &nonce)))?;
-        let ToTablet::AuthResult(ok) = self.expect(ws, REPLY)? else { return Err(End::Lost) };
+        let link = Session::new(&secret, &nonce, &mine);
+        send(ws, &ToPc::Auth(link.tablet_proof()))?;
+        // no pings from here: after the proof the PC only takes sealed messages
+        let ToTablet::AuthResult(ok) = self.expect(ws, REPLY, false)? else { return Err(End::Lost) };
         if !ok {
-            return Err(self.forgotten(&pc));
+            return Err(self.forgotten());
         }
         self.saved.remember(SavedPc { name: pc.clone(), addr, secret: secret.0 });
         self.saved.save(&self.dir);
-        self.lost = false;
+        (self.home, self.asked) = (Some(addr), false);
         self.emit(Event::Connected(pc));
-        Ok(())
+        Ok(link)
     }
 
-    fn forgotten(&mut self, pc: &str) -> End {
-        self.saved.pcs.retain(|p| p.name != pc);
-        self.saved.save(&self.dir);
+    fn forgotten(&mut self) -> End {
         self.emit(Event::Forgotten);
         End::Stop
     }
@@ -228,11 +276,11 @@ impl Net {
     fn pair(&mut self, ws: &mut Socket) -> Result<Secret, End> {
         let (mine, public) = Ephemeral::new();
         send(ws, &ToPc::PairCommit(commit(&public)))?;
-        let ToTablet::PairKey(theirs) = self.expect(ws, REPLY)? else { return Err(End::Lost) };
+        let ToTablet::PairKey(theirs) = self.expect(ws, REPLY, true)? else { return Err(End::Lost) };
         send(ws, &ToPc::PairReveal(public))?;
         let secret = mine.agree(&theirs).ok_or(End::Stop)?;
         self.emit(Event::Code(check_code(&secret, &public, &theirs)));
-        let ToTablet::PairResult(ok) = self.expect(ws, ALLOW)? else { return Err(End::Lost) };
+        let ToTablet::PairResult(ok) = self.expect(ws, ALLOW, true)? else { return Err(End::Lost) };
         if !ok {
             self.emit(Event::Denied);
             return Err(End::Stop);
@@ -241,7 +289,7 @@ impl Net {
     }
 
     /// Signed in: pass messages both ways until something ends it.
-    fn session(&mut self, ws: &mut Socket) -> End {
+    fn session(&mut self, ws: &mut Socket, mut link: Session) -> End {
         let mut heard = Instant::now();
         let mut pinged = Instant::now();
         // what a finger is on, and when the screen last said it was still there
@@ -259,7 +307,7 @@ impl Net {
                             ToPc::KeyUp { page, slot } => held.retain(|k| *k != (page, slot)),
                             _ => {}
                         }
-                        send(ws, &m)
+                        seal(ws, &mut link, &m)
                     }
                     Ok(Cmd::Holding) => {
                         alive = Instant::now();
@@ -277,7 +325,7 @@ impl Net {
             // a screen that has stopped (app put away) can't report the finger lifting
             if alive.elapsed() >= STALL {
                 for (page, slot) in held.drain(..) {
-                    if let Err(end) = send(ws, &ToPc::KeyUp { page, slot }) {
+                    if let Err(end) = seal(ws, &mut link, &ToPc::KeyUp { page, slot }) {
                         return end;
                     }
                 }
@@ -285,7 +333,7 @@ impl Net {
             if pinged.elapsed() >= PING {
                 pinged = Instant::now();
                 // ours keeps the PC's keys held; the WebSocket one brings an answer back
-                if send(ws, &ToPc::Ping).is_err() || ws.send(Message::Ping(Vec::new())).is_err() {
+                if seal(ws, &mut link, &ToPc::Ping).is_err() || ws.send(Message::Ping(Vec::new())).is_err() {
                     return End::Lost;
                 }
             }
@@ -307,4 +355,17 @@ impl Net {
 /// What the PC shows when asking to allow this tablet.
 fn tablet_name() -> String {
     if cfg!(target_os = "android") { "Android tablet".into() } else { "Star-Panel MFD (desktop)".into() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retries_take_turns_between_home_and_a_new_address() {
+        let (home, moved): (SocketAddr, SocketAddr) = ("10.0.0.2:1".parse().unwrap(), "10.0.0.3:1".parse().unwrap());
+        assert_eq!(retry(home, home, Some(moved)), moved);
+        assert_eq!(retry(moved, home, Some(moved)), home);
+        assert_eq!(retry(home, home, None), home);
+    }
 }

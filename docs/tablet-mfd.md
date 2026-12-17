@@ -8,7 +8,8 @@ shields, hull and fuel. Your gaming PC runs Star-Panel; the tablet talks to it o
 1. **PC:** install Star-Panel from this branch (Windows zip or Linux build) and set up the game's
    telemetry as usual.
 2. **PC:** **Options > Tablet**, tick *Serve the Star-Panel MFD app on this network*.
-3. **Windows:** when the firewall asks, allow Star-Panel on **private networks**.
+3. **Windows:** when the firewall asks, allow Star-Panel on **private networks**. Your Wi-Fi must
+   be set to *Private* in Windows, not *Public*.
 4. **Tablet:** copy `star-panel-mfd.apk` over, open it, and allow installing from that source.
    Android 8 or newer, 64-bit.
 5. **Tablet:** open **Star-Panel MFD** and tap your PC.
@@ -35,7 +36,8 @@ After that the app connects by itself.
 
 ## Safety
 
-Only tablets you allowed can press keys, and only the keys on these pages. The connection is not
+Only tablets you allowed can press keys, and only the keys on these pages. Each end proves it
+holds the pairing secret, and every message from the tablet is signed. The connection is not
 encrypted: use it on your home network, not a shared one. **Forget** under Options > Tablet
 removes a tablet.
 

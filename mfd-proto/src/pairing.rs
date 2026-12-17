@@ -62,14 +62,61 @@ pub fn check_code(s: &Secret, tablet_pub: &[u8; 32], pc_pub: &[u8; 32]) -> Strin
     format!("{:04}", u32::from_be_bytes([h[0], h[1], h[2], h[3]]) % 10_000)
 }
 
-pub fn mac(s: &Secret, nonce: &[u8; 32]) -> [u8; 32] {
-    let mut out = [0; 32];
-    out.copy_from_slice(hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, &s.0), nonce).as_ref());
-    out
+/// One signed-in connection. Its key comes from the shared secret and both ends' nonces, so a
+/// proof or a message from one connection is no use on another.
+pub struct Session {
+    key: hmac::Key,
+    count: u64,
 }
 
-pub fn verify(s: &Secret, nonce: &[u8; 32], tag: &[u8; 32]) -> bool {
-    hmac::verify(&hmac::Key::new(hmac::HMAC_SHA256, &s.0), nonce, tag).is_ok()
+const TAG: usize = 32;
+
+impl Session {
+    pub fn new(secret: &Secret, pc_nonce: &[u8; 32], tablet_nonce: &[u8; 32]) -> Session {
+        let shared = hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, &secret.0), &[&b"session"[..], pc_nonce, tablet_nonce].concat());
+        Session { key: hmac::Key::new(hmac::HMAC_SHA256, shared.as_ref()), count: 0 }
+    }
+
+    fn tag(&self, parts: &[&[u8]]) -> [u8; TAG] {
+        let mut ctx = hmac::Context::with_key(&self.key);
+        parts.iter().for_each(|p| ctx.update(p));
+        let mut out = [0; TAG];
+        out.copy_from_slice(ctx.sign().as_ref());
+        out
+    }
+
+    /// What the PC shows first: it knows the secret too.
+    pub fn pc_proof(&self) -> [u8; 32] {
+        self.tag(&[b"pc"])
+    }
+
+    pub fn tablet_proof(&self) -> [u8; 32] {
+        self.tag(&[b"tablet"])
+    }
+
+    pub fn pc_proved(&self, proof: &[u8; 32]) -> bool {
+        hmac::verify(&self.key, b"pc", proof).is_ok()
+    }
+
+    pub fn tablet_proved(&self, proof: &[u8; 32]) -> bool {
+        hmac::verify(&self.key, b"tablet", proof).is_ok()
+    }
+
+    /// A message from the tablet, stamped with its place in line.
+    pub fn seal(&mut self, mut message: Vec<u8>) -> Vec<u8> {
+        let tag = self.tag(&[b"message", &self.count.to_le_bytes(), &message]);
+        self.count += 1;
+        message.extend_from_slice(&tag);
+        message
+    }
+
+    /// The message inside, if it is genuine and the next in line.
+    pub fn open<'a>(&mut self, frame: &'a [u8]) -> Option<&'a [u8]> {
+        let (message, tag) = frame.split_at(frame.len().checked_sub(TAG)?);
+        hmac::verify(&self.key, &[&b"message"[..], &self.count.to_le_bytes(), message].concat(), tag).ok()?;
+        self.count += 1;
+        Some(message)
+    }
 }
 
 #[cfg(test)]
@@ -98,12 +145,32 @@ mod tests {
         assert_ne!(commit(&tp), commit(&other_pub));
     }
 
+    fn session(secret: u8, pc: u8, tablet: u8) -> Session {
+        Session::new(&Secret([secret; 32]), &[pc; 32], &[tablet; 32])
+    }
+
     #[test]
-    fn mac_verifies_only_with_the_same_secret_and_nonce() {
-        let s = Secret([1; 32]);
-        let tag = mac(&s, &[2; 32]);
-        assert!(verify(&s, &[2; 32], &tag));
-        assert!(!verify(&s, &[3; 32], &tag));
-        assert!(!verify(&Secret([9; 32]), &[2; 32], &tag));
+    fn a_proof_holds_only_for_its_secret_nonces_and_side() {
+        let s = session(1, 2, 3);
+        assert!(s.pc_proved(&s.pc_proof()) && s.tablet_proved(&s.tablet_proof()));
+        assert!(!s.pc_proved(&s.tablet_proof()) && !s.tablet_proved(&s.pc_proof()));
+        for other in [session(9, 2, 3), session(1, 9, 3), session(1, 2, 9)] {
+            assert!(!other.pc_proved(&s.pc_proof()) && !other.tablet_proved(&s.tablet_proof()));
+        }
+    }
+
+    #[test]
+    fn sealed_messages_open_once_in_order_and_unaltered() {
+        let (mut from, mut to) = (session(1, 2, 3), session(1, 2, 3));
+        let (a, b) = (from.seal(b"down".to_vec()), from.seal(b"up".to_vec()));
+        assert_eq!(to.open(&b), None, "out of order");
+        assert_eq!(to.open(&a), Some(&b"down"[..]));
+        assert_eq!(to.open(&a), None, "replayed");
+        let mut altered = b.clone();
+        altered[0] ^= 1;
+        assert_eq!(to.open(&altered), None);
+        assert_eq!(to.open(b"short"), None);
+        assert_eq!(session(9, 2, 3).open(&a), None, "another secret");
+        assert_eq!(to.open(&b), Some(&b"up"[..]));
     }
 }

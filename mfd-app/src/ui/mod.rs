@@ -83,6 +83,8 @@ impl App {
                 }
                 Event::Denied => self.back_to_find("Denied on the PC."),
                 Event::Forgotten => self.back_to_find("This PC no longer knows this tablet. Tap it to pair again."),
+                Event::Unreachable(a) => self.back_to_find(&format!("Can't reach {} on port {}. Check the address, and that the PC's firewall allows Star-Panel on this network.", a.ip(), a.port())),
+                Event::Unproven => self.back_to_find("That PC couldn't prove it is yours. If it is, press Forget for this tablet on its Tablet page, then tap it again."),
                 Event::Version { pc } => self.back_to_find(if pc < VERSION { "Update the PC: its Star-Panel is older than this app." } else { "Update the app: the PC's Star-Panel is newer." }),
                 Event::Lost => match self.screen {
                     Screen::Mfd => self.mfd.lost(),

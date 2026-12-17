@@ -1,14 +1,14 @@
 //! The tablet's way in: a WebSocket server, and a UDP answer so the tablet can find this PC.
 //! Nothing but pairing and signing in is listened to before a tablet has proved who it is.
 
-use std::net::{Ipv4Addr, TcpListener, TcpStream, UdpSocket};
+use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use mfd_proto::pairing::{check_code, commit, random, verify, Ephemeral, Secret, DISCOVER, HERE};
+use mfd_proto::pairing::{check_code, commit, random, Ephemeral, Secret, Session, DISCOVER, HERE};
 use mfd_proto::{decode, encode, ToPc, ToTablet, VERSION};
 use serde_json::{Value};
 use tungstenite::protocol::WebSocketConfig;
@@ -130,19 +130,25 @@ pub(super) fn start_with(feed: Feed, port: u16, store: PathBuf, keys: Keys) -> s
     let shared = Arc::new(Shared { stop: AtomicBool::new(false), store: Mutex::new(Store::load(store)), pending: Mutex::new(None), requests: AtomicU64::new(0), feed, keys });
     let s = shared.clone();
     let accept = std::thread::spawn(move || {
-        let mut open: Vec<JoinHandle<()>> = Vec::new();
+        let mut open: Vec<Connection> = Vec::new();
         while !s.stop.load(Ordering::Relaxed) {
-            open.retain(|t| !t.is_finished());
+            open.retain(|c| !c.thread.is_finished());
+            // per-read timeouts don't bound a handshake fed a byte at a time
+            open.iter().filter(|c| c.since.elapsed() >= STEP).for_each(Connection::cut_if_handshaking);
             match listener.accept() {
                 Ok((stream, _)) if open.len() < CONNECTIONS => {
-                    let s = s.clone();
-                    open.push(std::thread::spawn(move || serve(&s, stream)));
+                    let Ok(handle) = stream.try_clone() else { continue };
+                    let (s, shaken) = (s.clone(), Arc::new(AtomicBool::new(false)));
+                    let done = shaken.clone();
+                    let thread = std::thread::spawn(move || serve(&s, stream, &done));
+                    open.push(Connection { stream: handle, shaken, since: Instant::now(), thread });
                 }
                 Ok(_) => {}
                 Err(_) => std::thread::sleep(Duration::from_millis(50)),
             }
         }
-        open.into_iter().for_each(|t| drop(t.join()));
+        open.iter().for_each(Connection::cut_if_handshaking);
+        open.into_iter().for_each(|c| drop(c.thread.join()));
     });
     let s = shared.clone();
     let discovery = std::thread::spawn(move || {
@@ -159,12 +165,36 @@ pub(super) fn start_with(feed: Feed, port: u16, store: PathBuf, keys: Keys) -> s
     Ok(Handle { shared, port, threads: vec![accept, discovery] })
 }
 
+struct Connection {
+    stream: TcpStream,
+    /// the WebSocket handshake is done; from there every wait has its own limit
+    shaken: Arc<AtomicBool>,
+    since: Instant,
+    thread: JoinHandle<()>,
+}
+
+impl Connection {
+    fn cut_if_handshaking(&self) {
+        if !self.shaken.load(Ordering::Relaxed) {
+            let _ = self.stream.shutdown(Shutdown::Both);
+        }
+    }
+}
+
 type Socket = WebSocket<TcpStream>;
 
+/// Wait after a refusal, but never hold up stopping.
+fn penalty(s: &Shared) {
+    let until = Instant::now() + PENALTY;
+    while Instant::now() < until && !s.stop.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// The next message if there is one; Err once the connection is no use.
-fn poll(ws: &mut Socket) -> Result<Option<ToPc>, ()> {
+fn poll(ws: &mut Socket) -> Result<Option<Vec<u8>>, ()> {
     match ws.read() {
-        Ok(Message::Binary(b)) => decode(&b).map(Some).map_err(drop),
+        Ok(Message::Binary(b)) => Ok(Some(b)),
         Ok(Message::Ping(_) | Message::Pong(_)) => Ok(None),
         Ok(_) => Err(()),
         Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => Ok(None),
@@ -176,9 +206,10 @@ fn poll(ws: &mut Socket) -> Result<Option<ToPc>, ()> {
 fn next(s: &Shared, ws: &mut Socket) -> Result<ToPc, ()> {
     let until = Instant::now() + STEP;
     while Instant::now() < until && !s.stop.load(Ordering::Relaxed) {
-        match poll(ws)? {
-            Some(ToPc::Ping) | None => {}
-            Some(m) => return Ok(m),
+        let Some(b) = poll(ws)? else { continue };
+        match decode(&b).map_err(drop)? {
+            ToPc::Ping => {}
+            m => return Ok(m),
         }
     }
     Err(())
@@ -188,29 +219,32 @@ fn send(ws: &mut Socket, m: &ToTablet) -> Result<(), ()> {
     ws.send(Message::Binary(encode(m))).map_err(drop)
 }
 
-fn serve(s: &Shared, stream: TcpStream) {
+fn serve(s: &Shared, stream: TcpStream, shaken: &AtomicBool) {
     let timeouts = |t: &TcpStream, read| t.set_read_timeout(Some(read)).and_then(|_| t.set_write_timeout(Some(SILENCE)));
     if stream.set_nonblocking(false).and_then(|_| timeouts(&stream, STEP)).is_err() {
         return;
     }
     let config = WebSocketConfig { max_message_size: Some(1 << 20), max_frame_size: Some(1 << 20), ..Default::default() };
     let Ok(mut ws) = tungstenite::accept_with_config(stream, Some(config)) else { return };
+    shaken.store(true, Ordering::Relaxed);
     if timeouts(ws.get_ref(), Duration::from_millis(20)).is_err() {
         return;
     }
-    if let Ok(device) = sign_in(s, &mut ws) {
-        session(s, &mut ws, device);
+    if let Ok((device, link)) = sign_in(s, &mut ws) {
+        session(s, &mut ws, device, link);
     }
     let _ = ws.close(None);
     let _ = ws.flush();
 }
 
-/// Hello, pairing if asked for, then the proof. Ok is the tablet that proved who it is.
-fn sign_in(s: &Shared, ws: &mut Socket) -> Result<[u8; 16], ()> {
-    let ToPc::Hello { version, device, name } = next(s, ws)? else { return Err(()) };
+/// Hello, pairing if asked for, then the proof. Ok is the tablet that proved who it is, and the
+/// key its messages are now sealed with.
+fn sign_in(s: &Shared, ws: &mut Socket) -> Result<([u8; 16], Session), ()> {
+    let ToPc::Hello { version, device, name, nonce: theirs } = next(s, ws)? else { return Err(()) };
     let nonce = random::<32>();
-    let paired = lock(&s.store).secret(device).is_some();
-    send(ws, &ToTablet::Hello { version: VERSION, pc: pc_name(), nonce, paired })?;
+    let link = |k: [u8; 32]| Session::new(&Secret(k), &nonce, &theirs);
+    let proof = lock(&s.store).secret(device).map(|k| link(k).pc_proof());
+    send(ws, &ToTablet::Hello { version: VERSION, pc: pc_name(), nonce, proof })?;
     if version != VERSION {
         return Err(());
     }
@@ -219,18 +253,18 @@ fn sign_in(s: &Shared, ws: &mut Socket) -> Result<[u8; 16], ()> {
         let ok = pair(s, ws, device, clean(&name), committed)?;
         send(ws, &ToTablet::PairResult(ok))?;
         if !ok {
-            std::thread::sleep(PENALTY);
+            penalty(s);
             return Err(());
         }
         m = next(s, ws)?;
     }
     let ToPc::Auth(tag) = m else { return Err(()) };
-    let ok = lock(&s.store).secret(device).is_some_and(|k| verify(&Secret(k), &nonce, &tag));
-    if !ok {
-        std::thread::sleep(PENALTY);
+    let link = lock(&s.store).secret(device).map(link).filter(|l| l.tablet_proved(&tag));
+    if link.is_none() {
+        penalty(s);
     }
-    send(ws, &ToTablet::AuthResult(ok))?;
-    ok.then_some(device).ok_or(())
+    send(ws, &ToTablet::AuthResult(link.is_some()))?;
+    link.map(|l| (device, l)).ok_or(())
 }
 
 /// Agree a secret and ask the user. Ok(false): refused.
@@ -276,7 +310,7 @@ fn pair(s: &Shared, ws: &mut Socket, device: [u8; 16], name: String, committed: 
 }
 
 /// A signed-in tablet: its own deck until it leaves, goes quiet or is forgotten.
-fn session(s: &Shared, ws: &mut Socket, device: [u8; 16]) {
+fn session(s: &Shared, ws: &mut Socket, device: [u8; 16], mut link: Session) {
     let actionmaps = keys::actionmaps_near(&crate::default_log(crate::find_game().as_ref()));
     let mut deck = VirtualDeck::new(input((s.keys)(), Bindings::new(actionmaps)));
     let mut heard = Instant::now();
@@ -284,7 +318,9 @@ fn session(s: &Shared, ws: &mut Socket, device: [u8; 16]) {
     'live: while !s.stop.load(Ordering::Relaxed) {
         let mut waiting = false;
         match poll(ws) {
-            Ok(Some(m)) => {
+            Ok(Some(b)) => {
+                // unsealed, altered or out of turn: not from our tablet
+                let Some(Ok(m)) = link.open(&b).map(decode::<ToPc>) else { break };
                 waiting = true;
                 heard = Instant::now();
                 match m {
@@ -325,7 +361,6 @@ fn session(s: &Shared, ws: &mut Socket, device: [u8; 16]) {
 mod tests {
     use serde_json::json;
     use super::*;
-    use mfd_proto::pairing::mac;
     use mfd_proto::{PageId, Slot};
     use std::net::{TcpStream, UdpSocket};
     use std::sync::atomic::AtomicU32;
@@ -366,7 +401,12 @@ mod tests {
         ws: WebSocket<TcpStream>,
         nonce: [u8; 32],
         paired: bool,
+        /// the PC's proof, and after signing in the seal on what we send
+        proof: Option<[u8; 32]>,
+        link: Option<Session>,
     }
+
+    const NONCE: [u8; 32] = [5; 32];
 
     const DEVICE: [u8; 16] = [7; 16];
 
@@ -379,15 +419,19 @@ mod tests {
             let stream = TcpStream::connect(("127.0.0.1", h.port())).unwrap();
             stream.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
             let (ws, _) = tungstenite::client(format!("ws://127.0.0.1:{}", h.port()), stream).unwrap();
-            let mut c = Client { ws, nonce: [0; 32], paired: false };
-            c.send(ToPc::Hello { version, device: DEVICE, name: "Tab\u{1b}[2J".into() });
-            let Some(ToTablet::Hello { nonce, paired, .. }) = c.recv() else { panic!("no hello") };
-            (c.nonce, c.paired) = (nonce, paired);
+            let mut c = Client { ws, nonce: [0; 32], paired: false, proof: None, link: None };
+            c.send(ToPc::Hello { version, device: DEVICE, name: "Tab\u{1b}[2J".into(), nonce: NONCE });
+            let Some(ToTablet::Hello { nonce, proof, .. }) = c.recv() else { panic!("no hello") };
+            (c.nonce, c.paired, c.proof) = (nonce, proof.is_some(), proof);
             c
         }
 
         fn send(&mut self, m: ToPc) {
-            self.ws.send(Message::Binary(encode(&m))).unwrap();
+            let mut b = encode(&m);
+            if let Some(link) = &mut self.link {
+                b = link.seal(b);
+            }
+            self.ws.send(Message::Binary(b)).unwrap();
         }
 
         /// The next message, or None once the PC has closed.
@@ -419,8 +463,14 @@ mod tests {
         }
 
         fn auth(&mut self, secret: &Secret) -> bool {
-            self.send(ToPc::Auth(mac(secret, &self.nonce)));
-            matches!(self.recv(), Some(ToTablet::AuthResult(true)))
+            let link = Session::new(secret, &self.nonce, &NONCE);
+            if let Some(proof) = self.proof {
+                assert!(link.pc_proved(&proof), "the PC's proof");
+            }
+            self.send(ToPc::Auth(link.tablet_proof()));
+            let ok = matches!(self.recv(), Some(ToTablet::AuthResult(true)));
+            self.link = ok.then_some(link);
+            ok
         }
     }
 
@@ -554,5 +604,50 @@ mod tests {
         s.send_to(DISCOVER, ("127.0.0.1", h.port())).unwrap();
         let n = s.recv(&mut buf).unwrap();
         assert!(buf[..n].starts_with(HERE) && n > HERE.len());
+    }
+
+    /// A relay passing the sign-in along must not be able to add presses of its own.
+    #[test]
+    fn a_press_the_tablet_did_not_seal_presses_nothing() {
+        let (h, log, _) = server();
+        let mut c = Client::connect(&h);
+        let (secret, _) = c.pair(&h, true);
+        assert!(c.auth(&secret));
+        c.ws.send(Message::Binary(encode(&ToPc::SetAuto(false)))).unwrap();
+        c.ws.send(Message::Binary(encode(&ToPc::KeyDown { page: PageId::Startup, slot: Slot(0) }))).unwrap();
+        while c.recv().is_some() {}
+        assert!(log.lock().unwrap().is_empty(), "{:?}", log.lock().unwrap());
+    }
+
+    #[test]
+    fn a_stalled_handshake_does_not_hold_up_stopping() {
+        use std::io::Write;
+        let (h, _, _) = server();
+        let mut s = TcpStream::connect(("127.0.0.1", h.port())).unwrap();
+        s.write_all(b"G").unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let t = Instant::now();
+        drop(h);
+        assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn a_trickled_handshake_is_cut_off() {
+        use std::io::{Read, Write};
+        let (h, _, _) = server();
+        let mut s = TcpStream::connect(("127.0.0.1", h.port())).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let t = Instant::now();
+        let mut buf = [0; 16];
+        for b in b"GET / HTTP/1.1\r\n" {
+            let _ = s.write_all(&[*b]);
+            match s.read(&mut buf) {
+                Ok(0) => return,
+                Err(e) if !matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => return,
+                _ => {}
+            }
+            assert!(t.elapsed() < Duration::from_secs(13), "still open after {:?}", t.elapsed());
+        }
+        panic!("still open after {:?}", t.elapsed());
     }
 }
