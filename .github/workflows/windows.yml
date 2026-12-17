@@ -1,14 +1,14 @@
 # The Windows package, built from this source on GitHub's own machines, and tried on a real Windows.
-# Runs on every push to the source branch. The package is at the bottom of the run's page
+# Runs on every push to the source and tablet-mfd branches. The package is at the bottom of the run's page
 # (Artifacts, GitHub login needed). It can be checked against this source with
 #   gh attestation verify star-panel-windows.zip --repo Narack1735/Star-Panel
 name: Windows package
 
 on:
   push:
-    branches: [source]
+    branches: [source, tablet-mfd]
   pull_request:
-    branches: [source]
+    branches: [source, tablet-mfd]
 
 permissions:
   contents: read

@@ -1,0 +1,50 @@
+# Tablet MFD
+
+An Android tablet as a touch MFD: buttons that press your own key bindings, live button state,
+shields, hull and fuel. Your gaming PC runs Star-Panel; the tablet talks to it over your Wi-Fi.
+
+## Set up
+
+1. **PC:** install Star-Panel from this branch (Windows zip or Linux build) and set up the game's
+   telemetry as usual.
+2. **PC:** **Options > Tablet**, tick *Serve the Star-Panel MFD app on this network*.
+3. **Windows:** when the firewall asks, allow Star-Panel on **private networks**.
+4. **Tablet:** copy `star-panel-mfd.apk` over, open it, and allow installing from that source.
+   Android 8 or newer, 64-bit.
+5. **Tablet:** open **Star-Panel MFD** and tap your PC.
+6. **PC:** check both screens show the same four digits, then click **Allow**.
+
+After that the app connects by itself.
+
+## Using it
+
+- The pages are the deck's: Startup, Flight, Combat, Mining, Salvage, Turret, Missiles, On foot,
+  Ground. **AUTO** follows what you're doing; tapping a page holds it until that changes.
+- A button stays pressed as long as your finger is on it. Slide off to let go.
+- A greyed picture or a dash means the game isn't reporting it. Much of this needs the 5.0 PTU.
+- **UNBOUND**: give the function a keyboard key in the game.
+- The key presses go to the window in front, so keep the game focused.
+- **PCs** (bottom right) goes back to the list of PCs.
+
+## If it doesn't connect
+
+- **No PC listed:** tap *Enter the PC's IP address* and type the one shown under Options > Tablet.
+  VPNs and guest Wi-Fi often block the search, or the connection itself.
+- **Port in use:** another Star-Panel is already serving. It uses port 7943 (TCP and UDP).
+- **Linux, buttons do nothing:** your user needs `/dev/uinput`; `install.sh` prints the rule.
+
+## Safety
+
+Only tablets you allowed can press keys, and only the keys on these pages. The connection is not
+encrypted: use it on your home network, not a shared one. **Forget** under Options > Tablet
+removes a tablet.
+
+## Trying it without the game
+
+`star-panel --tablet --demo` serves made-up data and prints key presses instead of sending them.
+
+## Building
+
+`sh tools/package_tablet.sh` makes `dist/star-panel-mfd.apk`. Without the GTK and WebKit
+development packages on Linux, build the PC program with `cargo build --no-default-features`
+(the harvestable map then opens in your browser).

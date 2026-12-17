@@ -12,6 +12,8 @@ input it ever sends to the game is the key binding of a deck key **you press you
 
 ---
 
+**Tablet MFD:** an Android tablet as a touch MFD for your ship: see [docs/tablet-mfd.md](docs/tablet-mfd.md).
+
 ## Contents
 
 - [What it does](#what-it-does)
