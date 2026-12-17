@@ -7,3 +7,4 @@
 # speech engine and voice models (kept installed for the project; not committed)
 /tools/piper/
 __pycache__/
+/mfd-app/target
