@@ -282,8 +282,10 @@ fn session(s: &Shared, ws: &mut Socket, device: [u8; 16]) {
     let mut heard = Instant::now();
     let mut drawn: Option<Instant> = None;
     'live: while !s.stop.load(Ordering::Relaxed) {
+        let mut waiting = false;
         match poll(ws) {
             Ok(Some(m)) => {
+                waiting = true;
                 heard = Instant::now();
                 match m {
                     ToPc::SelectPage(p) => deck.select(p),
@@ -299,7 +301,10 @@ fn session(s: &Shared, ws: &mut Socket, device: [u8; 16]) {
             Ok(None) => {}
             Err(()) => break,
         }
-        if drawn.is_some_and(|t| t.elapsed() < Duration::from_millis(90)) {
+        // everything that has arrived comes before drawing: a key press mustn't queue behind pictures
+        // (but a tablet that never stops talking still gets drawn for)
+        let since = drawn.map(|t| t.elapsed());
+        if since.is_some_and(|d| d < Duration::from_millis(90) || (waiting && d < Duration::from_millis(500))) {
             continue;
         }
         drawn = Some(Instant::now());
@@ -312,6 +317,7 @@ fn session(s: &Shared, ws: &mut Socket, device: [u8; 16]) {
                 break 'live;
             }
         }
+        drawn = Some(Instant::now());
     }
     deck.release_all();
 }

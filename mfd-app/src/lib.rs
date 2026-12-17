@@ -1,5 +1,8 @@
 //! Star-Panel MFD: the tablet app.
 
+pub mod net;
+pub mod store;
+
 struct App {
     taps: u32,
 }
