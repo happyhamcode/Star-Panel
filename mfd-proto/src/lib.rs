@@ -1,5 +1,7 @@
 //! The messages between Star-Panel on the PC and the tablet app.
 
+pub mod pairing;
+
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 /// Bumped whenever a message changes. `Hello` must stay the first variant of both enums with the

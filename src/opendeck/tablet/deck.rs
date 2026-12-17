@@ -2,10 +2,14 @@
 //! code (the parent module), for the tablet to show.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+#[cfg(test)]
+use std::time::Duration;
+use std::time::Instant;
 
 use mfd_proto::{PageId, Slot, ToTablet, Vitals};
-use serde_json::{json, Value};
+#[cfg(test)]
+use serde_json::json;
+use serde_json::Value;
 
 use super::super::*;
 use crate::autoprofile::{Decider, Rule};
@@ -149,7 +153,7 @@ impl VirtualDeck {
             out.push(ToTablet::Page { page: self.page, bezel: bezel.clone(), tiles: tiles.clone() });
         }
 
-        let flash_on = (now.saturating_duration_since(self.start).as_millis() / 500) % 2 == 0;
+        let flash_on = (now.saturating_duration_since(self.start).as_millis() / 500).is_multiple_of(2);
         let state = State { live, snap, flash_on, ins: &self.insights, sess: &self.session };
         self.icons.style = crate::deckstyle::current();
         for (i, (action, which)) in keys_of(self.page).into_iter().enumerate() {

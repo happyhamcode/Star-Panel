@@ -49,6 +49,7 @@ wry = { version = "0.58.2", optional = true }
 tao = { version = "0.38.0", optional = true }
 # messages shared with the tablet app (mfd-app/)
 mfd-proto = { path = "mfd-proto" }
+if-addrs = "0.13"
 
 # which window is in front, so a spoken command never types into another program (X11 / XWayland)
 [target.'cfg(unix)'.dependencies]

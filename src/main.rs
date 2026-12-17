@@ -66,7 +66,7 @@ use std::{env, thread};
 const USAGE: &str = "\
 star-panel (Star-Panel) — read-only Star Citizen cockpit companion and telemetry monitor
 
-USAGE: star-panel [--log <Game.log>] [--interval <secs>] [--once | --app | --gui [--port <n>]]
+USAGE: star-panel [--log <Game.log>] [--interval <secs>] [--once | --app | --gui | --tablet [--demo]] [--port <n>]
 
   --log <path>      Game.log to follow (default: derived from the running
                     StarCitizen.exe, else ~/Games/star-citizen/.../LIVE/Game.log)
@@ -74,7 +74,9 @@ USAGE: star-panel [--log <Game.log>] [--interval <secs>] [--once | --app | --gui
   --once            print one snapshot and exit (no screen clearing)
   --app             open the dashboard in its own desktop window
   --gui             serve the dashboard at http://127.0.0.1:7942 (this PC only)
-  --port <n>        dashboard port for --gui (default 7942)";
+  --tablet          serve the tablet MFD app on your network (port 7943)
+  --demo            with --tablet: made-up game data, key presses only printed
+  --port <n>        port for --gui (default 7942) or --tablet (default 7943)";
 
 /// Services whose purpose is telemetry rather than gameplay.
 const TELEMETRY_SERVICES: &[&str] = &["trace.v1.TraceService", "analytics.v1.AnalyticsService"];
@@ -95,11 +97,13 @@ struct Args {
     gui: bool,
     app: bool,
     overlay: bool,
-    port: u16,
+    tablet: bool,
+    demo: bool,
+    port: Option<u16>,
 }
 
 fn parse_args() -> Args {
-    let mut a = Args { log: None, interval: 2, once: false, gui: false, app: false, overlay: false, port: DEFAULT_GUI_PORT };
+    let mut a = Args { log: None, interval: 2, once: false, gui: false, app: false, overlay: false, tablet: false, demo: false, port: None };
     let mut it = env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -108,6 +112,8 @@ fn parse_args() -> Args {
                 a.interval = it.next().and_then(|v| v.parse().ok()).unwrap_or(2).max(1)
             }
             "--once" => a.once = true,
+            "--tablet" => a.tablet = true,
+            "--demo" => a.demo = true,
             "--gui" => a.gui = true,
             "--app" => a.app = true,
             "--voice" => a.app = true, // the window, on its Voice page
@@ -115,7 +121,7 @@ fn parse_args() -> Args {
                 a.app = true;
                 a.overlay = true;
             }
-            "--port" => a.port = it.next().and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_GUI_PORT),
+            "--port" => a.port = it.next().and_then(|v| v.parse().ok()).or(a.port),
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -938,6 +944,24 @@ fn spawn_monitor(
     });
 }
 
+/// The tablet server, from a terminal.
+fn serve_tablet(m: Monitor, interval: u64, port: u16, demo: bool) -> ! {
+    use std::sync::{Arc, Mutex};
+    let snap = Arc::new(Mutex::new(String::from("{}")));
+    let live = Arc::new(Mutex::new(telemetry::Live::default()));
+    let port_up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    telemetry::spawn(Arc::clone(&live), Arc::clone(&port_up));
+    {
+        let snap = Arc::clone(&snap);
+        spawn_monitor(m, interval, port_up, move |j| {
+            if let Ok(mut s) = snap.lock() {
+                *s = j;
+            }
+        });
+    }
+    opendeck::tablet::serve_console(live, snap, opendeck::tablet::Options { port, demo })
+}
+
 /// Dashboard: monitor in a background thread, tiny HTTP server on loopback only.
 fn serve_gui(m: Monitor, interval: u64, port: u16) {
     use std::io::{BufRead, BufReader, Write};
@@ -1121,8 +1145,11 @@ fn main() {
         }
         return;
     }
+    if args.tablet {
+        serve_tablet(m, args.interval, args.port.unwrap_or(mfd_proto::PORT), args.demo);
+    }
     if args.gui {
-        serve_gui(m, args.interval, args.port);
+        serve_gui(m, args.interval, args.port.unwrap_or(DEFAULT_GUI_PORT));
         return;
     }
 
