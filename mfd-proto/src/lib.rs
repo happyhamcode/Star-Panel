@@ -1,0 +1,157 @@
+//! The messages between Star-Panel on the PC and the tablet app.
+
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+
+/// Bumped whenever a message changes. `Hello` must stay the first variant of both enums with the
+/// same fields, so that two different versions can still tell each other apart.
+pub const VERSION: u32 = 1;
+pub const PORT: u16 = 7943;
+
+/// The deck's pages, as deckbuild.rs names them.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum PageId {
+    Startup,
+    Flight,
+    Combat,
+    Mining,
+    Salvage,
+    Turret,
+    Missiles,
+    OnFoot,
+    Ground,
+}
+
+impl PageId {
+    pub const ALL: [PageId; 9] = [Self::Startup, Self::Flight, Self::Combat, Self::Mining, Self::Salvage, Self::Turret, Self::Missiles, Self::OnFoot, Self::Ground];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Startup => "startup",
+            Self::Flight => "flight",
+            Self::Combat => "combat",
+            Self::Mining => "mining",
+            Self::Salvage => "salvage",
+            Self::Turret => "turret",
+            Self::Missiles => "missiles",
+            Self::OnFoot => "onfoot",
+            Self::Ground => "ground",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.id() == id)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Startup => "STARTUP",
+            Self::Flight => "FLIGHT",
+            Self::Combat => "COMBAT",
+            Self::Mining => "MINING",
+            Self::Salvage => "SALVAGE",
+            Self::Turret => "TURRET",
+            Self::Missiles => "MISSILES",
+            Self::OnFoot => "ON FOOT",
+            Self::Ground => "GROUND",
+        }
+    }
+}
+
+/// A key's place in its page's list.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub struct Slot(pub u8);
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub enum ToPc {
+    Hello { version: u32, device: [u8; 16], name: String },
+    PairCommit([u8; 32]),
+    PairReveal([u8; 32]),
+    Auth([u8; 32]),
+    SelectPage(PageId),
+    KeyDown { page: PageId, slot: Slot },
+    KeyUp { page: PageId, slot: Slot },
+    SetAuto(bool),
+    Ping,
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub enum ToTablet {
+    Hello { version: u32, pc: String, nonce: [u8; 32], paired: bool },
+    PairKey([u8; 32]),
+    PairResult(bool),
+    AuthResult(bool),
+    Page { page: PageId, bezel: Vec<Slot>, tiles: Vec<Slot> },
+    Picture { page: PageId, slot: Slot, png: Vec<u8> },
+    Vitals(Option<Vitals>),
+    Status { game: bool, auto: bool },
+}
+
+/// Levels from 0 to 1; shields in the order front, back, left, right, top, bottom.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Vitals {
+    pub shields: [Option<f32>; 6],
+    pub hull: Option<f32>,
+    pub hydrogen: Option<f32>,
+    pub quantum: Option<f32>,
+}
+
+pub type DecodeError = postcard::Error;
+
+pub fn encode<T: Serialize>(m: &T) -> Vec<u8> {
+    // none of the messages has a type postcard can't write
+    postcard::to_stdvec(m).expect("message encodes")
+}
+
+pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, DecodeError> {
+    postcard::from_bytes(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_message_round_trips() {
+        let up = [
+            ToPc::Hello { version: VERSION, device: [7; 16], name: "Tab".into() },
+            ToPc::PairCommit([1; 32]),
+            ToPc::PairReveal([2; 32]),
+            ToPc::Auth([3; 32]),
+            ToPc::SelectPage(PageId::Ground),
+            ToPc::KeyDown { page: PageId::Flight, slot: Slot(3) },
+            ToPc::KeyUp { page: PageId::Flight, slot: Slot(3) },
+            ToPc::SetAuto(false),
+            ToPc::Ping,
+        ];
+        for m in up {
+            assert_eq!(decode::<ToPc>(&encode(&m)).unwrap(), m);
+        }
+        let down = [
+            ToTablet::Hello { version: VERSION, pc: "rig".into(), nonce: [4; 32], paired: true },
+            ToTablet::PairKey([5; 32]),
+            ToTablet::PairResult(true),
+            ToTablet::AuthResult(false),
+            ToTablet::Page { page: PageId::Combat, bezel: vec![Slot(1)], tiles: vec![Slot(2)] },
+            ToTablet::Picture { page: PageId::Combat, slot: Slot(1), png: vec![0x89, 1, 2] },
+            ToTablet::Vitals(Some(Vitals { shields: [Some(0.5), None, None, None, None, None], hull: Some(1.0), hydrogen: None, quantum: Some(0.1) })),
+            ToTablet::Status { game: true, auto: false },
+        ];
+        for m in down {
+            assert_eq!(decode::<ToTablet>(&encode(&m)).unwrap(), m);
+        }
+    }
+
+    #[test]
+    fn garbage_is_an_error_not_a_panic() {
+        assert!(decode::<ToPc>(&[0xff; 40]).is_err());
+        assert!(decode::<ToTablet>(&[]).is_err());
+    }
+
+    #[test]
+    fn page_ids_match_the_decks_names() {
+        let ids: Vec<_> = PageId::ALL.iter().map(|p| p.id()).collect();
+        assert_eq!(ids, ["startup", "flight", "combat", "mining", "salvage", "turret", "missiles", "onfoot", "ground"]);
+        assert_eq!(PageId::from_id("onfoot"), Some(PageId::OnFoot));
+        assert_eq!(PageId::from_id("nope"), None);
+    }
+}

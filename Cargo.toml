@@ -13,6 +13,12 @@ path = "src/main.rs"
 [[bin]]
 name = "star-panel-map"
 path = "src/bin/star-panel-map.rs"
+required-features = ["map"]
+
+[features]
+default = ["map"]
+# the harvestable map's own window (needs WebKitGTK on Linux); off: the map opens in the browser
+map = ["dep:wry", "dep:tao"]
 
 [dependencies]
 # Live telemetry: read-only client for the game's local GameTelemetryService (127.0.0.1:2942)
@@ -39,8 +45,10 @@ zip = { version = "2", default-features = false, features = ["deflate-flate2", "
 ring = "0.17"
 # OpenDeck Power keys: virtual keyboard via /dev/uinput
 libc = "0.2"
-wry = "0.58.2"
-tao = "0.38.0"
+wry = { version = "0.58.2", optional = true }
+tao = { version = "0.38.0", optional = true }
+# messages shared with the tablet app (mfd-app/)
+mfd-proto = { path = "mfd-proto" }
 
 # which window is in front, so a spoken command never types into another program (X11 / XWayland)
 [target.'cfg(unix)'.dependencies]

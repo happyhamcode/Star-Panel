@@ -254,6 +254,25 @@ fn layout(id: &str, count: usize) -> Vec<K> {
     out
 }
 
+/// A page's working keys in order, as (action, which): what the tablet shows. Its own page tabs
+/// stand in for the deck's page-switch keys and Auto key.
+pub(crate) fn page_keys(id: &str) -> Vec<(&'static str, &'static str)> {
+    let Some((_, _, keys)) = PAGES.iter().find(|(p, _, _)| *p == id) else { return Vec::new() };
+    keys.iter()
+        .filter_map(|k| match k {
+            A(a) if *a != "auto" => Some((*a, "")),
+            W(a, w) => Some((*a, *w)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The Auto profile rules with each page's id as its profile name.
+pub(crate) fn auto_rules() -> Vec<crate::autoprofile::Rule> {
+    let names: Vec<(&str, String)> = PAGES.iter().map(|(id, _, _)| (*id, id.to_string())).collect();
+    crate::autoprofile::parse_rules(&json!({ "rules": rules(&names) }))
+}
+
 pub fn page_ids() -> Vec<(&'static str, &'static str)> {
     PAGES.iter().map(|(id, name, _)| (*id, *name)).collect()
 }

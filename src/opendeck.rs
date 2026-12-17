@@ -22,6 +22,8 @@ use crate::strip;
 use crate::mfd::{Icons, Look};
 use crate::{telemetry, Monitor};
 
+pub(crate) mod tablet;
+
 const PREFIX: &str = "com.scforge.netmon.";
 
 // palette (matches the window)

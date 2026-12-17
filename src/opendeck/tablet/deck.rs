@@ -1,0 +1,333 @@
+//! A deck with no hardware: one page of deck keys, drawn and pressed by the OpenDeck plugin's own
+//! code (the parent module), for the tablet to show.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use mfd_proto::{PageId, Slot, ToTablet, Vitals};
+use serde_json::{json, Value};
+
+use super::super::*;
+use crate::autoprofile::{Decider, Rule};
+
+/// The key presser, as the plugin makes it. `None`: open the real virtual keyboard on first use.
+pub(super) fn input(keyboard: Option<Box<dyn KeySink>>, bindings: Bindings) -> Input {
+    Input { keyboard, bindings, held: HashMap::new(), taps: Default::default(), tap_down: None, tap_next: None, hold_until: HashMap::new(), powered: None, voice: Default::default(), voice_state: Value::Null }
+}
+
+/// A page's keys as (action, which), by slot.
+fn keys_of(page: PageId) -> Vec<(String, String)> {
+    crate::deckbuild::page_keys(page.id()).into_iter().map(|(a, w)| resolve(a, w)).collect()
+}
+
+/// The slots that are buttons (they press a key) and the ones that only show something.
+pub(super) fn split(page: PageId) -> (Vec<Slot>, Vec<Slot>) {
+    let (mut bezel, mut tiles) = (Vec::new(), Vec::new());
+    for (i, (action, _)) in keys_of(page).iter().enumerate() {
+        let side = if matches!(action.as_str(), "power" | "ship" | "foot") { &mut bezel } else { &mut tiles };
+        side.push(Slot(i as u8));
+    }
+    (bezel, tiles)
+}
+
+pub(super) struct VirtualDeck {
+    input: Input,
+    icons: Icons,
+    insights: crate::smart::Insights,
+    session: crate::session::Session,
+    rules: Vec<Rule>,
+    decider: Decider,
+    auto: bool,
+    page: PageId,
+    start: Instant,
+    // what the tablet has, so only changes are sent
+    sent_page: Option<PageId>,
+    sent_keys: HashMap<Slot, u64>,
+    sent_vitals: Option<Option<Vitals>>,
+    sent_status: Option<(bool, bool)>,
+}
+
+impl VirtualDeck {
+    pub(super) fn new(input: Input) -> Self {
+        VirtualDeck {
+            input,
+            icons: Icons::new(),
+            insights: Default::default(),
+            session: crate::session::Session::new(false),
+            rules: crate::deckbuild::auto_rules(),
+            decider: Default::default(),
+            auto: true,
+            page: PageId::Startup,
+            start: Instant::now(),
+            sent_page: None,
+            sent_keys: HashMap::new(),
+            sent_vitals: None,
+            sent_status: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn page(&self) -> PageId {
+        self.page
+    }
+
+    fn show(&mut self, page: PageId) {
+        if page != self.page {
+            self.input.release_all(); // the button under a finger is about to become another one
+            self.page = page;
+        }
+    }
+
+    /// A page picked on the tablet: it stays until the character's situation changes.
+    pub(super) fn select(&mut self, page: PageId) {
+        self.show(page);
+        self.decider.manual();
+    }
+
+    pub(super) fn set_auto(&mut self, on: bool) {
+        self.auto = on;
+        if on {
+            self.decider.unsettle();
+        }
+    }
+
+    pub(super) fn release_all(&mut self) {
+        self.input.release_all();
+    }
+
+    pub(super) fn key_down(&mut self, page: PageId, slot: Slot) {
+        if page != self.page {
+            return; // pressed on a page that has gone: never press what took its place
+        }
+        let Some((action, which)) = keys_of(page).into_iter().nth(slot.0 as usize) else { return };
+        let game_action = match action.as_str() {
+            "power" => power_key(&which).2,
+            "ship" | "foot" => func(&action, &which).2,
+            _ => return,
+        };
+        // as the deck's Flight ready key: ship power is one key, so only press it on a dark ship
+        if action == "ship" && which == "flightready" && ready_press(self.input.powered) != Ready::Press {
+            return;
+        }
+        if let Some(codes) = self.input.bindings.combo(game_action) {
+            if self.input.down(&ctx(page, slot), codes) {
+                if let Some(line) = press_line(game_action) {
+                    crate::alerts::reload_voice_settings();
+                    crate::alerts::say(line);
+                }
+            }
+        }
+    }
+
+    pub(super) fn key_up(&mut self, page: PageId, slot: Slot) {
+        self.input.up(&ctx(page, slot));
+    }
+
+    /// Move on: follow the game, and return what the tablet doesn't have yet.
+    pub(super) fn tick(&mut self, live: &Value, snap: &Value, now: Instant) -> Vec<ToTablet> {
+        self.input.powered = ship_powered(live);
+        if let Some(log) = snap["log"].as_str() {
+            self.input.bindings.follow(std::path::Path::new(log));
+        }
+        self.input.expire();
+        self.insights.update(live);
+        self.session.update(live, &self.insights);
+        self.session.awards(snap);
+        self.session.summary = None;
+        self.session.notices.clear();
+
+        let situation = crate::autoprofile::situation_with(live, &self.insights);
+        if let Some(page) = self.decider.decide_with_idle(&self.rules, &situation, !self.auto, now, "").and_then(|p| PageId::from_id(&p)) {
+            self.show(page);
+        }
+
+        let mut out = Vec::new();
+        let (bezel, tiles) = split(self.page);
+        if self.sent_page != Some(self.page) {
+            self.sent_page = Some(self.page);
+            self.sent_keys.clear();
+            out.push(ToTablet::Page { page: self.page, bezel: bezel.clone(), tiles: tiles.clone() });
+        }
+
+        let flash_on = (now.saturating_duration_since(self.start).as_millis() / 500) % 2 == 0;
+        let state = State { live, snap, flash_on, ins: &self.insights, sess: &self.session };
+        self.icons.style = crate::deckstyle::current();
+        for (i, (action, which)) in keys_of(self.page).into_iter().enumerate() {
+            let slot = Slot(i as u8);
+            let img = match action.as_str() {
+                "power" => {
+                    let unbound = self.input.bindings.keyboard(power_key(&which).2).is_none();
+                    power(&mut self.icons, &which, unbound, &state)
+                }
+                "ship" | "foot" => {
+                    let unbound = self.input.bindings.keyboard(func(&action, &which).2).is_none();
+                    func_key(&mut self.icons, &action, &which, unbound, &state)
+                }
+                _ => self.icons.face(&info_face(&action, &which, false, &state)),
+            };
+            let hash = fnv(img.as_raw());
+            if self.sent_keys.insert(slot, hash) != Some(hash) {
+                out.push(ToTablet::Picture { page: self.page, slot, png: png(&img) });
+            }
+        }
+
+        let vitals = vitals(&state);
+        if self.sent_vitals != Some(vitals) {
+            self.sent_vitals = Some(vitals);
+            out.push(ToTablet::Vitals(vitals));
+        }
+        let status = (live["connected"].as_bool() == Some(true), self.auto);
+        if self.sent_status != Some(status) {
+            self.sent_status = Some(status);
+            out.push(ToTablet::Status { game: status.0, auto: status.1 });
+        }
+        out
+    }
+}
+
+fn ctx(page: PageId, slot: Slot) -> String {
+    format!("{}:{}", page.id(), slot.0)
+}
+
+fn png(img: &RgbaImage) -> Vec<u8> {
+    let mut out = Vec::new();
+    let _ = img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png);
+    out
+}
+
+/// The ship's levels, while you're in one.
+fn vitals(st: &State) -> Option<Vitals> {
+    if on_foot(st) {
+        return None;
+    }
+    let v = &st.section("vehicle")?["state"];
+    let level = |p: &str| v.pointer(p).and_then(Value::as_f64).map(|x| x.clamp(0.0, 1.0) as f32);
+    let mut shields = [None; 6];
+    for (out, name) in shields.iter_mut().zip(crate::shields::NAMES) {
+        *out = crate::shields::level(v, name).map(|x| x as f32);
+    }
+    Some(Vitals { shields, hull: level("/health"), hydrogen: level("/flight/instruments/hydrogen_fuel"), quantum: level("/flight/instruments/quantum_fuel") })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    struct Record(Arc<Mutex<Vec<String>>>);
+    impl KeySink for Record {
+        fn press(&mut self, c: &[u16]) {
+            self.0.lock().unwrap().push(format!("press {c:?}"));
+        }
+        fn release(&mut self, c: &[u16]) {
+            self.0.lock().unwrap().push(format!("release {c:?}"));
+        }
+    }
+
+    fn deck() -> (VirtualDeck, Arc<Mutex<Vec<String>>>) {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        (VirtualDeck::new(input(Some(Box::new(Record(log.clone()))), Bindings::new(None))), log)
+    }
+
+    fn count(log: &Arc<Mutex<Vec<String>>>, what: &str) -> usize {
+        log.lock().unwrap().iter().filter(|l| l.starts_with(what)).count()
+    }
+
+    fn snap() -> Value {
+        json!({ "pid": 1 })
+    }
+
+    const GEAR: Slot = Slot(0); // first control on Flight
+    const FLIGHT_READY: Slot = Slot(1); // second control on Startup
+
+    #[test]
+    fn every_page_splits_cleanly() {
+        for page in PageId::ALL {
+            let (bezel, tiles) = split(page);
+            assert!(!bezel.is_empty() && bezel.len() <= 13, "{page:?}: {} buttons", bezel.len());
+            assert!(!tiles.is_empty(), "{page:?}");
+            assert_eq!(bezel.len() + tiles.len(), crate::deckbuild::page_keys(page.id()).len(), "{page:?}");
+        }
+    }
+
+    #[test]
+    fn key_down_then_up_presses_and_releases_once() {
+        let (mut d, log) = deck();
+        d.select(PageId::Flight);
+        d.key_down(PageId::Flight, GEAR);
+        d.key_up(PageId::Flight, GEAR);
+        let log = log.lock().unwrap();
+        assert_eq!(log.len(), 2, "{log:?}");
+        assert_eq!(log[0].replace("press", "release"), log[1]);
+    }
+
+    #[test]
+    fn a_press_for_another_page_is_ignored() {
+        let (mut d, log) = deck();
+        d.select(PageId::Combat);
+        d.key_down(PageId::Flight, GEAR);
+        assert!(log.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn page_change_releases_a_held_key() {
+        let (mut d, log) = deck();
+        d.select(PageId::Flight);
+        d.key_down(PageId::Flight, GEAR);
+        d.select(PageId::Combat);
+        assert_eq!((count(&log, "press"), count(&log, "release")), (1, 1));
+    }
+
+    #[test]
+    fn flight_ready_not_pressed_when_powered_or_unknown() {
+        let (mut d, log) = deck();
+        d.key_down(PageId::Startup, FLIGHT_READY); // no telemetry yet: unknown
+        d.tick(&crate::telemetry::sample_50(false), &snap(), Instant::now()); // powerplants on
+        d.select(PageId::Startup);
+        d.key_down(PageId::Startup, FLIGHT_READY);
+        assert!(log.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_tile_or_a_bad_slot_presses_nothing() {
+        let (mut d, log) = deck();
+        d.select(PageId::Flight);
+        d.key_down(PageId::Flight, Slot(200));
+        d.key_down(PageId::Flight, split(PageId::Flight).1[0]);
+        assert!(log.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn tick_sends_only_changes() {
+        let (mut d, _) = deck();
+        d.set_auto(false);
+        let (live, now) = (crate::telemetry::sample_50(false), Instant::now());
+        let first = d.tick(&live, &snap(), now);
+        let pictures = |m: &[ToTablet]| m.iter().filter(|m| matches!(m, ToTablet::Picture { .. })).count();
+        let (bezel, tiles) = split(PageId::Startup);
+        assert!(matches!(first[0], ToTablet::Page { page: PageId::Startup, .. }));
+        assert_eq!(pictures(&first), bezel.len() + tiles.len());
+        assert!(first.iter().any(|m| matches!(m, ToTablet::Vitals(Some(v)) if v.shields[0].is_some())));
+        assert_eq!(d.tick(&live, &snap(), now), Vec::new());
+    }
+
+    #[test]
+    fn auto_follows_the_game_and_a_picked_page_holds() {
+        let (mut d, _) = deck();
+        let (live, t) = (crate::telemetry::sample_50(false), Instant::now());
+        d.tick(&live, &snap(), t);
+        let switched = d.tick(&live, &snap(), t + Duration::from_secs(2));
+        assert!(switched.iter().any(|m| matches!(m, ToTablet::Page { page, .. } if *page != PageId::Startup)), "no switch");
+        d.select(PageId::Ground);
+        d.tick(&live, &snap(), t + Duration::from_secs(3));
+        d.tick(&live, &snap(), t + Duration::from_secs(5));
+        assert_eq!(d.page(), PageId::Ground);
+    }
+
+    #[test]
+    fn no_vitals_without_a_ship() {
+        let (mut d, _) = deck();
+        let sent = d.tick(&json!({ "sections": {} }), &snap(), Instant::now());
+        assert!(sent.iter().any(|m| matches!(m, ToTablet::Vitals(None))));
+    }
+}

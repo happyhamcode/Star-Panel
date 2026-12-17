@@ -8,3 +8,4 @@
 /tools/piper/
 __pycache__/
 /mfd-app/target
+/mfd-proto/target
