@@ -201,6 +201,7 @@ struct Cockpit {
     /// the passphrase being pasted, and what came of it
     phrase: (String, &'static str),
     deck: DeckBuilder,
+    tablet: crate::tablet_ui::TabletUi,
     autosize: AutoSize,
     top_height: f32,
     // voice callouts and notices
@@ -387,7 +388,9 @@ pub fn run(m: Monitor, interval: u64, overlay: bool) -> eframe::Result<()> {
                 });
             }
             let voice = voice_ui::VoiceUi::new(&cc.egui_ctx, Arc::clone(&live), Arc::clone(&state));
+            let tablet = crate::tablet_ui::TabletUi::load(Arc::clone(&live), Arc::clone(&state));
             Ok(Box::new(Cockpit {
+                tablet,
                 voice,
                 state,
                 live,
@@ -755,6 +758,7 @@ impl Cockpit {
             return;
         }
         self.deck_dialog(ctx);
+        self.tablet.show(ctx);
         self.voice_dialog(ctx);
         self.update_dialog(ctx);
 
@@ -1351,6 +1355,9 @@ impl Cockpit {
                 self.deck.old_keys = crate::deckbuild::old_key_count();
                 self.deck.old_pages = crate::deckbuild::old_page_count();
                 self.deck.devices = crate::deckbuild::devices();
+            }
+            if row(ui, "Tablet", self.tablet.status(), "The Star-Panel MFD app on a tablet") {
+                self.tablet.open = !self.tablet.open;
             }
             let look = crate::steel::look();
             ui.add_space(4.0);

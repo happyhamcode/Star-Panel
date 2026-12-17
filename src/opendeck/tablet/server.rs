@@ -307,7 +307,6 @@ fn session(s: &Shared, ws: &mut Socket, device: [u8; 16]) {
         if since.is_some_and(|d| d < Duration::from_millis(90) || (waiting && d < Duration::from_millis(500))) {
             continue;
         }
-        drawn = Some(Instant::now());
         if lock(&s.store).secret(device).is_none() {
             break;
         }

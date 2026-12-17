@@ -33,6 +33,7 @@ mod steel;
 mod storage;
 mod wikelo;
 mod strip;
+mod tablet_ui;
 mod session;
 mod resources;
 mod refinery;
