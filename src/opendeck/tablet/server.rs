@@ -1,7 +1,7 @@
 //! The tablet's way in: a WebSocket server, and a UDP answer so the tablet can find this PC.
 //! Nothing but pairing and signing in is listened to before a tablet has proved who it is.
 
-use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream, UdpSocket};
+use std::net::{Ipv4Addr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use mfd_proto::pairing::{check_code, commit, random, Ephemeral, Secret, Session, DISCOVER, HERE};
 use mfd_proto::{decode, encode, ToPc, ToTablet, VERSION};
 use serde_json::{Value};
+use tungstenite::handshake::HandshakeError;
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
 
@@ -130,25 +131,19 @@ pub(super) fn start_with(feed: Feed, port: u16, store: PathBuf, keys: Keys) -> s
     let shared = Arc::new(Shared { stop: AtomicBool::new(false), store: Mutex::new(Store::load(store)), pending: Mutex::new(None), requests: AtomicU64::new(0), feed, keys });
     let s = shared.clone();
     let accept = std::thread::spawn(move || {
-        let mut open: Vec<Connection> = Vec::new();
+        let mut open: Vec<JoinHandle<()>> = Vec::new();
         while !s.stop.load(Ordering::Relaxed) {
-            open.retain(|c| !c.thread.is_finished());
-            // per-read timeouts don't bound a handshake fed a byte at a time
-            open.iter().filter(|c| c.since.elapsed() >= STEP).for_each(Connection::cut_if_handshaking);
+            open.retain(|t| !t.is_finished());
             match listener.accept() {
                 Ok((stream, _)) if open.len() < CONNECTIONS => {
-                    let Ok(handle) = stream.try_clone() else { continue };
-                    let (s, shaken) = (s.clone(), Arc::new(AtomicBool::new(false)));
-                    let done = shaken.clone();
-                    let thread = std::thread::spawn(move || serve(&s, stream, &done));
-                    open.push(Connection { stream: handle, shaken, since: Instant::now(), thread });
+                    let s = s.clone();
+                    open.push(std::thread::spawn(move || serve(&s, stream)));
                 }
                 Ok(_) => {}
                 Err(_) => std::thread::sleep(Duration::from_millis(50)),
             }
         }
-        open.iter().for_each(Connection::cut_if_handshaking);
-        open.into_iter().for_each(|c| drop(c.thread.join()));
+        open.into_iter().for_each(|t| drop(t.join()));
     });
     let s = shared.clone();
     let discovery = std::thread::spawn(move || {
@@ -163,22 +158,6 @@ pub(super) fn start_with(feed: Feed, port: u16, store: PathBuf, keys: Keys) -> s
         }
     });
     Ok(Handle { shared, port, threads: vec![accept, discovery] })
-}
-
-struct Connection {
-    stream: TcpStream,
-    /// the WebSocket handshake is done; from there every wait has its own limit
-    shaken: Arc<AtomicBool>,
-    since: Instant,
-    thread: JoinHandle<()>,
-}
-
-impl Connection {
-    fn cut_if_handshaking(&self) {
-        if !self.shaken.load(Ordering::Relaxed) {
-            let _ = self.stream.shutdown(Shutdown::Both);
-        }
-    }
 }
 
 type Socket = WebSocket<TcpStream>;
@@ -219,15 +198,31 @@ fn send(ws: &mut Socket, m: &ToTablet) -> Result<(), ()> {
     ws.send(Message::Binary(encode(m))).map_err(drop)
 }
 
-fn serve(s: &Shared, stream: TcpStream, shaken: &AtomicBool) {
-    let timeouts = |t: &TcpStream, read| t.set_read_timeout(Some(read)).and_then(|_| t.set_write_timeout(Some(SILENCE)));
-    if stream.set_nonblocking(false).and_then(|_| timeouts(&stream, STEP)).is_err() {
-        return;
-    }
+/// The WebSocket handshake, without blocking: a read timeout doesn't bound one fed a byte at a
+/// time, and Windows won't interrupt a blocked read from another thread.
+fn handshake(s: &Shared, stream: TcpStream) -> Option<Socket> {
+    stream.set_nonblocking(true).ok()?;
     let config = WebSocketConfig { max_message_size: Some(1 << 20), max_frame_size: Some(1 << 20), ..Default::default() };
-    let Ok(mut ws) = tungstenite::accept_with_config(stream, Some(config)) else { return };
-    shaken.store(true, Ordering::Relaxed);
-    if timeouts(ws.get_ref(), Duration::from_millis(20)).is_err() {
+    let until = Instant::now() + STEP;
+    let mut state = tungstenite::accept_with_config(stream, Some(config));
+    let ws = loop {
+        match state {
+            Ok(ws) => break ws,
+            Err(HandshakeError::Interrupted(half)) if Instant::now() < until && !s.stop.load(Ordering::Relaxed) => {
+                std::thread::sleep(Duration::from_millis(10));
+                state = half.handshake();
+            }
+            Err(_) => return None,
+        }
+    };
+    ws.get_ref().set_nonblocking(false).ok()?;
+    Some(ws)
+}
+
+fn serve(s: &Shared, stream: TcpStream) {
+    let Some(mut ws) = handshake(s, stream) else { return };
+    let timeouts = |t: &TcpStream| t.set_read_timeout(Some(Duration::from_millis(20))).and_then(|_| t.set_write_timeout(Some(SILENCE)));
+    if timeouts(ws.get_ref()).is_err() {
         return;
     }
     if let Ok((device, link)) = sign_in(s, &mut ws) {
@@ -496,6 +491,10 @@ mod tests {
         let (secret, _) = c.pair(&h, true);
         assert!(c.auth(&secret));
         c.send(ToPc::SetAuto(false));
+        c.send(ToPc::Ping);
+        // read the first page as a tablet does (unread pictures fill a small socket buffer), with
+        // something waiting for the PC, or a slow debug draw looks like a silent tablet
+        while !matches!(c.recv(), Some(ToTablet::Status { .. })) {}
         c.send(ToPc::KeyDown { page: PageId::Startup, slot: Slot(0) });
         wait(|| (lines(&log, "press") == 1).then_some(()));
         (h, log, c)
