@@ -7,8 +7,12 @@ use winit::platform::android::activity::{AndroidApp, WindowManagerFlags as Flags
 fn android_main(app: AndroidApp) {
     app.set_window_flags(Flags::KEEP_SCREEN_ON | Flags::FULLSCREEN, Flags::empty());
     hide_bars(&app);
+    let Some(data) = app.internal_data_path() else {
+        eprintln!("star-panel-mfd: no data folder");
+        return;
+    };
     let options = eframe::NativeOptions { android_app: Some(app), ..Default::default() };
-    if let Err(e) = crate::run(options) {
+    if let Err(e) = crate::run(options, data) {
         eprintln!("star-panel-mfd: {e}");
     }
 }

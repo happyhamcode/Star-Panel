@@ -1403,6 +1403,7 @@ name = "mfd-app"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "image",
  "jni 0.21.1",
  "mfd-proto",
  "serde",

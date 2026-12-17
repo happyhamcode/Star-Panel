@@ -30,10 +30,17 @@ impl KeySink for Print {
     }
 }
 
+/// Canned game data for `--demo`.
+fn demo_live() -> Value {
+    let mut live = telemetry::sample_50(false);
+    live["connected"] = Value::Bool(true);
+    live
+}
+
 /// Serve tablets from the program's live telemetry (`live`) and monitor snapshot (`snap`, JSON).
 pub fn start(live: Arc<Mutex<telemetry::Live>>, snap: Arc<Mutex<String>>, opts: Options) -> std::io::Result<Handle> {
     let feed: server::Feed = if opts.demo {
-        let sample = telemetry::sample_50(false);
+        let sample = demo_live();
         Arc::new(move || (sample.clone(), json!({ "pid": 1 })))
     } else {
         Arc::new(move || {
@@ -70,5 +77,13 @@ pub fn serve_console(live: Arc<Mutex<telemetry::Live>>, snap: Arc<Mutex<String>>
             }
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn demo_data_looks_like_a_running_game() {
+        assert_eq!(super::demo_live()["connected"], serde_json::Value::Bool(true));
     }
 }

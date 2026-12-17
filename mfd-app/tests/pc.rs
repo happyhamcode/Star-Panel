@@ -154,3 +154,32 @@ fn a_damaged_saved_file_starts_fresh() {
     let seen = until(&events, "connected", connected);
     assert!(seen.iter().any(|e| matches!(e, Event::Code(_))));
 }
+
+/// The screen stops being drawn (app in the background) while a finger was on a button.
+#[test]
+fn a_held_key_is_let_go_when_the_screens_go_quiet() {
+    let (port, config, dir) = (free_port(), folder("quiet-pc"), folder("quiet-app"));
+    let server = pc(port, &config);
+    let (cmd, events) = app(&dir);
+    cmd.send(Cmd::Connect(addr(port))).unwrap();
+    until(&events, "a page", |e| matches!(e, Event::Msg(ToTablet::Page { .. })));
+    cmd.send(Cmd::Send(ToPc::SetAuto(false))).unwrap();
+    cmd.send(Cmd::Send(ToPc::SelectPage(PageId::Startup))).unwrap();
+    cmd.send(Cmd::Send(ToPc::KeyDown { page: PageId::Startup, slot: Slot(0) })).unwrap();
+    let line = |wait: u64| server.out.recv_timeout(Duration::from_millis(wait)).ok().filter(|l| l.starts_with("press") || l.starts_with("release"));
+    let wait_for = |what: &str, ms: u64| {
+        let until = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < until {
+            if line(100).is_some_and(|l| l.starts_with(what)) {
+                return true;
+            }
+        }
+        false
+    };
+    assert!(wait_for("press", 5000));
+    for _ in 0..15 {
+        cmd.send(Cmd::Holding).unwrap(); // still being drawn: stays down
+        assert!(!wait_for("release", 100), "let go while the screen was alive");
+    }
+    assert!(wait_for("release", 2000), "still held");
+}

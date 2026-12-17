@@ -7,7 +7,7 @@ use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 use mfd_proto::pairing::{check_code, commit, mac, Ephemeral, Secret, DISCOVER, HERE};
-use mfd_proto::{decode, encode, ToPc, ToTablet, PORT, VERSION};
+use mfd_proto::{decode, encode, PageId, Slot, ToPc, ToTablet, PORT, VERSION};
 use tungstenite::{Message, WebSocket};
 
 use crate::store::{Saved, SavedPc};
@@ -16,6 +16,8 @@ pub enum Cmd {
     Discover,
     Connect(SocketAddr),
     Send(ToPc),
+    /// the screen is alive and a finger is on a button; without this, held keys are let go
+    Holding,
     Disconnect,
 }
 
@@ -37,6 +39,7 @@ const RETRY: Duration = Duration::from_secs(2);
 const REPLY: Duration = Duration::from_secs(10);
 const ALLOW: Duration = Duration::from_secs(70); // a little longer than the PC waits
 const LOOK: Duration = Duration::from_millis(1500);
+const STALL: Duration = Duration::from_millis(600);
 
 pub fn spawn(dir: PathBuf, wake: impl Fn() + Send + 'static) -> (Sender<Cmd>, Receiver<Event>) {
     let (cmd_tx, cmds) = channel();
@@ -113,7 +116,7 @@ impl Net {
                 }
                 Ok(Cmd::Discover) => self.discover(),
                 Ok(Cmd::Disconnect) => self.target = None,
-                Ok(Cmd::Send(_)) => {} // nobody to send it to
+                Ok(Cmd::Send(_) | Cmd::Holding) => {} // nobody to send it to
                 Err(TryRecvError::Disconnected) => return,
                 Err(TryRecvError::Empty) => std::thread::sleep(Duration::from_millis(20)),
             }
@@ -241,10 +244,27 @@ impl Net {
     fn session(&mut self, ws: &mut Socket) -> End {
         let mut heard = Instant::now();
         let mut pinged = Instant::now();
+        // what a finger is on, and when the screen last said it was still there
+        let mut held: Vec<(PageId, Slot)> = Vec::new();
+        let mut alive = Instant::now();
         loop {
             loop {
                 let sent = match self.cmds.try_recv() {
-                    Ok(Cmd::Send(m)) => send(ws, &m),
+                    Ok(Cmd::Send(m)) => {
+                        match m {
+                            ToPc::KeyDown { page, slot } => {
+                                held.push((page, slot));
+                                alive = Instant::now();
+                            }
+                            ToPc::KeyUp { page, slot } => held.retain(|k| *k != (page, slot)),
+                            _ => {}
+                        }
+                        send(ws, &m)
+                    }
+                    Ok(Cmd::Holding) => {
+                        alive = Instant::now();
+                        Ok(())
+                    }
                     Ok(Cmd::Disconnect) | Err(TryRecvError::Disconnected) => return End::Stop,
                     Ok(Cmd::Connect(addr)) => return End::Switch(addr),
                     Ok(Cmd::Discover) => Ok(()),
@@ -252,6 +272,14 @@ impl Net {
                 };
                 if let Err(end) = sent {
                     return end;
+                }
+            }
+            // a screen that has stopped (app put away) can't report the finger lifting
+            if alive.elapsed() >= STALL {
+                for (page, slot) in held.drain(..) {
+                    if let Err(end) = send(ws, &ToPc::KeyUp { page, slot }) {
+                        return end;
+                    }
                 }
             }
             if pinged.elapsed() >= PING {
