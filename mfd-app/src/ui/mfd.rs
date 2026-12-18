@@ -180,9 +180,19 @@ fn level_colour(x: f32) -> Color32 {
     }
 }
 
+/// Speed, altitude and g, in the units a pilot reads them in.
+fn readouts(v: &Vitals) -> String {
+    let speed = v.speed.map_or("—".into(), |s| if s >= 100_000.0 { format!("{:.0} km/s", s / 1000.0) } else { format!("{s:.0} m/s") });
+    let altitude = v.altitude.map_or("—".into(), |a| if a >= 1000.0 { format!("{:.1} km", a / 1000.0) } else { format!("{a:.0} m") });
+    let g = v.g.map_or("—".into(), |g| format!("{g:.1}"));
+    format!("SPD {speed}    ALT {altitude}    G {g}")
+}
+
 /// Shields drawn as seen in game (front at the top), with hull and fuel bars beside them.
 fn ship(p: &egui::Painter, area: Rect, v: &Vitals) {
     let font = FontId::monospace(16.0);
+    p.text(pos2(area.center().x, area.bottom() - 6.0), Align2::CENTER_BOTTOM, readouts(v), font.clone(), TEXT);
+    let area = Rect::from_min_max(area.min, pos2(area.max.x, area.bottom() - 28.0));
     let ring = Rect::from_min_max(area.min, pos2(area.center().x, area.bottom()));
     let c = ring.center();
     let r = (ring.width().min(ring.height()) / 2.0 - 24.0).max(20.0);
@@ -214,5 +224,22 @@ fn ship(p: &egui::Painter, area: Rect, v: &Vitals) {
         if let Some(x) = value {
             p.rect_filled(Rect::from_min_size(track.min, vec2(track.width() * x, track.height())), 3.0, level_colour(x));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(speed: Option<f32>, altitude: Option<f32>, g: Option<f32>) -> Vitals {
+        Vitals { shields: [None; 6], hull: None, hydrogen: None, quantum: None, speed, altitude, g }
+    }
+
+    #[test]
+    fn readouts_use_the_units_a_pilot_expects() {
+        assert_eq!(readouts(&v(Some(213.0), Some(1200.0), Some(2.3))), "SPD 213 m/s    ALT 1.2 km    G 2.3");
+        assert_eq!(readouts(&v(Some(0.0), Some(80.0), None)), "SPD 0 m/s    ALT 80 m    G —");
+        assert_eq!(readouts(&v(Some(3.0e7), None, None)), "SPD 30000 km/s    ALT —    G —");
+        assert_eq!(readouts(&v(None, None, None)), "SPD —    ALT —    G —");
     }
 }

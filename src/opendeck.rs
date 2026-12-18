@@ -377,6 +377,7 @@ pub(crate) fn func_known(action: &str, which: &str) -> bool {
 
 /// The tablet's SYSTEMS buttons: no keycap art (it comes from the game), so they are drawn as text
 /// tiles; the art checks skip them. Kept equal to the page by a test in tablet/deck.rs.
+#[cfg(test)]
 const TABLET_ONLY: &[&str] = &["portlock", "portunlock", "dooropen", "doorclose", "doorlockall", "doorunlockall", "turret1", "turret2", "turret3", "advhud", "qdengage", "scanfire", "loadarea"];
 
 /// Every keycap file the Ship and On-foot functions can show.

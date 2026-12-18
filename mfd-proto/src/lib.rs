@@ -100,6 +100,10 @@ pub struct Vitals {
     pub hull: Option<f32>,
     pub hydrogen: Option<f32>,
     pub quantum: Option<f32>,
+    /// metres per second, metres above the ground (radar) or sea level, and g
+    pub speed: Option<f32>,
+    pub altitude: Option<f32>,
+    pub g: Option<f32>,
 }
 
 pub type DecodeError = postcard::Error;
@@ -140,7 +144,7 @@ mod tests {
             ToTablet::AuthResult(false),
             ToTablet::Page { page: PageId::Combat, bezel: vec![Slot(1)], tiles: vec![Slot(2)] },
             ToTablet::Picture { page: PageId::Combat, slot: Slot(1), png: vec![0x89, 1, 2] },
-            ToTablet::Vitals(Some(Vitals { shields: [Some(0.5), None, None, None, None, None], hull: Some(1.0), hydrogen: None, quantum: Some(0.1) })),
+            ToTablet::Vitals(Some(Vitals { shields: [Some(0.5), None, None, None, None, None], hull: Some(1.0), hydrogen: None, quantum: Some(0.1), speed: Some(12.0), altitude: None, g: Some(1.5) })),
             ToTablet::Status { game: true, auto: false },
         ];
         for m in down {

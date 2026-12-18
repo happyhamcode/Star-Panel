@@ -242,11 +242,14 @@ fn vitals(st: &State) -> Option<Vitals> {
     }
     let v = &st.section("vehicle")?["state"];
     let level = |p: &str| v.pointer(p).and_then(Value::as_f64).map(|x| x.clamp(0.0, 1.0) as f32);
+    let ins = |p: &str| v.pointer(&format!("/flight/instruments/{p}")).and_then(Value::as_f64);
+    // above the ground when the radar reads, else above sea level
+    let altitude = ins("radar_altitude").filter(|r| *r > 0.0).or_else(|| ins("altitude")).map(|x| x.round() as f32);
     let mut shields = [None; 6];
     for (out, name) in shields.iter_mut().zip(crate::shields::NAMES) {
         *out = crate::shields::level(v, name).map(|x| x as f32);
     }
-    Some(Vitals { shields, hull: level("/health"), hydrogen: level("/flight/instruments/hydrogen_fuel"), quantum: level("/flight/instruments/quantum_fuel") })
+    Some(Vitals { shields, hull: level("/health"), hydrogen: level("/flight/instruments/hydrogen_fuel"), quantum: level("/flight/instruments/quantum_fuel"), speed: ins("speed").map(|x| x.round() as f32), altitude, g: ins("g_meter/current").map(|x| ((x * 10.0).round() / 10.0) as f32) })
 }
 
 #[cfg(test)]
@@ -376,6 +379,30 @@ mod tests {
     fn the_art_exemption_is_exactly_the_systems_page() {
         let page: Vec<&str> = SYSTEMS.iter().take(13).map(|(_, w)| *w).collect();
         assert_eq!(page, TABLET_ONLY);
+    }
+
+    fn vitals_of(live: &Value) -> Vitals {
+        let (mut d, _) = deck();
+        let sent = d.tick(live, &snap(), Instant::now());
+        sent.iter().find_map(|m| if let ToTablet::Vitals(Some(v)) = m { Some(*v) } else { None }).expect("vitals")
+    }
+
+    #[test]
+    fn vitals_carry_speed_altitude_and_g_rounded() {
+        let mut live = crate::telemetry::sample_50(false);
+        let i = &mut live["sections"]["vehicle"]["data"]["state"]["flight"]["instruments"];
+        *i = json!({ "speed": 212.6, "radar_altitude": 1200.4, "altitude": 99999.0, "g_meter": { "current": 2.34, "max": 4.0 }, "hydrogen_fuel": 0.9 });
+        let v = vitals_of(&live);
+        assert_eq!((v.speed, v.altitude, v.g), (Some(213.0), Some(1200.0), Some(2.3)));
+    }
+
+    #[test]
+    fn altitude_falls_back_to_sea_level_when_there_is_no_radar_reading() {
+        let mut live = crate::telemetry::sample_50(false);
+        let i = &mut live["sections"]["vehicle"]["data"]["state"]["flight"]["instruments"];
+        *i = json!({ "speed": 0.0, "radar_altitude": 0.0, "altitude": 5300.0 });
+        let v = vitals_of(&live);
+        assert_eq!((v.altitude, v.g), (Some(5300.0), None));
     }
 
     #[test]
