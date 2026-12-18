@@ -373,6 +373,12 @@ mod tests {
     }
 
     #[test]
+    fn the_art_exemption_is_exactly_the_systems_page() {
+        let page: Vec<&str> = SYSTEMS.iter().take(13).map(|(_, w)| *w).collect();
+        assert_eq!(page, TABLET_ONLY);
+    }
+
+    #[test]
     fn a_systems_button_sends_its_action_to_the_game() {
         let (mut d, log, tap) = deck_with(Outcome::Sent);
         d.select(PageId::Systems);

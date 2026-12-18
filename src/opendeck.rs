@@ -375,11 +375,15 @@ pub(crate) fn func_known(action: &str, which: &str) -> bool {
     if action == "foot" { FOOT_FUNCS.iter().any(|f| f.0 == which) } else { which.starts_with("pwr_") || SHIP_FUNCS.iter().any(|f| f.0 == which) }
 }
 
+/// The tablet's SYSTEMS buttons: no keycap art (it comes from the game), so they are drawn as text
+/// tiles; the art checks skip them. Kept equal to the page by a test in tablet/deck.rs.
+const TABLET_ONLY: &[&str] = &["portlock", "portunlock", "dooropen", "doorclose", "doorlockall", "doorunlockall", "turret1", "turret2", "turret3", "advhud", "qdengage", "scanfire", "loadarea"];
+
 /// Every keycap file the Ship and On-foot functions can show.
 #[cfg(test)]
 pub(crate) fn all_icons() -> Vec<String> {
     let states = ["gear_up", "gear_down", "gear_deploying", "gear_retracting", "landing", "vtol_on", "vtol_off", "vtol_deploying", "vtol_retracting", "doors_open", "doors_closed", "locks_locked", "locks_unlocked", "gimbals_locked", "power", "engines", "shields", "weapons"];
-    SHIP_FUNCS.iter().map(|f| ship_icon(f.0).to_string()).chain(FOOT_FUNCS.iter().map(|f| foot_icon(f.0))).chain(states.map(String::from)).collect()
+    SHIP_FUNCS.iter().filter(|f| !TABLET_ONLY.contains(&f.0)).map(|f| ship_icon(f.0).to_string()).chain(FOOT_FUNCS.iter().map(|f| foot_icon(f.0))).chain(states.map(String::from)).collect()
 }
 
 /// The keycap file of an on-foot function: f_<setting>, except accept / reject, which share
