@@ -556,11 +556,13 @@ mod tests {
         let mut c = Client::connect(&h);
         let (secret, _) = c.pair(&h, true);
         assert!(c.auth(&secret));
-        c.send(ToPc::Ping);
+        c.ws.get_ref().set_read_timeout(Some(Duration::from_millis(100))).unwrap();
         let until = Instant::now() + Duration::from_millis(1500);
         while Instant::now() < until {
-            assert!(!matches!(c.recv(), Some(ToTablet::Feed(_))));
-            c.send(ToPc::Ping);
+            c.send(ToPc::Ping); // quiet for 2 s would end it
+            if let Ok(Message::Binary(b)) = c.ws.read() {
+                assert!(!matches!(decode(&b), Ok(ToTablet::Feed(_))));
+            }
         }
     }
 

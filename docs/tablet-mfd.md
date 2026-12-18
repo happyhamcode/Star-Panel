@@ -20,12 +20,55 @@ After that the app connects by itself.
 ## Using it
 
 - The pages are the deck's: Startup, Flight, Combat, Mining, Salvage, Turret, Missiles, On foot,
-  Ground. **AUTO** follows what you're doing; tapping a page holds it until that changes.
+  Ground, plus the tablet's own **SYSTEMS** page (see below). **AUTO** follows what you're doing;
+  tapping a page holds it until that changes.
+- The middle of the screen shows shields, hull, fuel, and a line with speed, altitude (above the
+  ground when the radar reads, else above sea level) and g.
 - A button stays pressed as long as your finger is on it. Slide off to let go.
 - A greyed picture or a dash means the game isn't reporting it. Much of this needs the 5.0 PTU.
 - **UNBOUND**: give the function a keyboard key in the game.
 - The key presses go to the window in front, so keep the game focused.
 - **PCs** (bottom right) goes back to the list of PCs.
+
+## The game's own action call, and the SYSTEMS page
+
+A button first asks the game to do its action by name (it needs no key bound to it and the game
+doesn't have to be in front). If the game doesn't offer it, or says no, the button presses your
+key as before. Actions the game lists as hold-type always use keys.
+
+To switch it on, add these two lines to the game's `user.cfg` (the game's folder, `LIVE` or `PTU`)
+and restart the game. It also needs the telemetry passphrase you already set up:
+
+```
+server.game.telemetry.enabled = 1
+server.game.telemetry.trigger.actions.enabled = 1
+```
+
+The **SYSTEMS** page has what the decks have no key for: lock/unlock ports, open/close/lock/unlock
+doors, remote turrets 1 to 3, the advanced HUD, quantum engage, scan, and loading-area request.
+It works only through the game's action call (a button shows UNBOUND until the game offers it).
+Nothing that ends a flight (eject, emergency exit, self-destruct) is on any page. Screens that
+change by themselves (AUTO page, readouts) never press anything: only your finger does.
+
+## Showing the game on a second PC
+
+Star-Panel on a **second PC** can show the game that runs on the first.
+
+1. **Game PC:** Options > Tablet on (as above).
+2. **Second PC:** Options > **Game PC**, *Look for game PCs* (or type its IP address), pick it.
+3. **Game PC:** compare the four digits and click **Allow**. After that it reconnects by itself.
+
+The second PC then shows the game PC's data in place of its own, and goes back to its own the
+moment the link drops (never a frozen picture of the game). It only reads: it presses no keys and
+sends no actions. **Stop and forget** (second PC) or **Forget** (game PC) ends it. Same
+note as the tablet: use a home network, the link is not encrypted.
+
+## What this branch does not update
+
+Ship names, pictures and the ship lists are generated from a game install (`tools/gen_*.py`), and
+this was built without one. The 5.0 PTU's ship changes (e.g. the Origin M60's new Combat
+Interceptor role, the Anvil Auxilia, the Greycat MFC, the MISC Raptor, the Pelican) are not in
+the data pack here; they arrive with the next data export from a PC that has the game.
 
 ## If it doesn't connect
 
