@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 
+use crate::gameactions::{Outcome, Tap};
 use crate::keys::KeySink;
 use crate::telemetry;
 pub use server::Handle;
@@ -17,6 +18,19 @@ pub struct Options {
     pub port: u16,
     /// canned game data, and key presses printed instead of sent
     pub demo: bool,
+    /// the game's own action call (None: key presses only)
+    pub tap: Option<Arc<dyn Tap>>,
+}
+
+/// `--demo`: say which action would be asked of the game, then press the key as when the game says no
+/// (there is no game here to do it).
+struct PrintTap;
+
+impl Tap for PrintTap {
+    fn tap(&self, action: &str) -> Outcome {
+        println!("trigger {action}");
+        Outcome::Unavailable
+    }
 }
 
 struct Print;
@@ -51,7 +65,8 @@ pub fn start(live: Arc<Mutex<telemetry::Live>>, snap: Arc<Mutex<String>>, opts: 
     };
     let demo = opts.demo;
     let keys: server::Keys = Arc::new(move || demo.then(|| Box::new(Print) as Box<dyn KeySink>));
-    server::start_with(feed, opts.port, crate::dirs::config().join("tablets.json"), keys)
+    let tap = if demo { Some(Arc::new(PrintTap) as Arc<dyn Tap>) } else { opts.tap };
+    server::start_with(feed, opts.port, crate::dirs::config().join("tablets.json"), keys, tap)
 }
 
 /// `star-panel --tablet`: serve from a terminal, asking there about new tablets.

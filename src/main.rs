@@ -957,6 +957,7 @@ fn serve_tablet(m: Monitor, interval: u64, port: u16, demo: bool) -> ! {
     let live = Arc::new(Mutex::new(telemetry::Live::default()));
     let port_up = Arc::new(std::sync::atomic::AtomicBool::new(false));
     telemetry::spawn(Arc::clone(&live), Arc::clone(&port_up));
+    let tap = (!demo).then(|| gameactions::Actions::start(Arc::clone(&port_up)) as Arc<dyn gameactions::Tap>);
     {
         let snap = Arc::clone(&snap);
         spawn_monitor(m, interval, port_up, move |j| {
@@ -965,7 +966,7 @@ fn serve_tablet(m: Monitor, interval: u64, port: u16, demo: bool) -> ! {
             }
         });
     }
-    opendeck::tablet::serve_console(live, snap, opendeck::tablet::Options { port, demo })
+    opendeck::tablet::serve_console(live, snap, opendeck::tablet::Options { port, demo, tap })
 }
 
 /// Dashboard: monitor in a background thread, tiny HTTP server on loopback only.

@@ -17,6 +17,7 @@ use tungstenite::{Message, WebSocket};
 
 use super::deck::{input, VirtualDeck};
 use super::store::{Paired, Store};
+use crate::gameactions::Tap;
 use crate::keys::{self, Bindings, KeySink};
 
 /// The live telemetry and the monitor's snapshot, as they are now.
@@ -46,6 +47,7 @@ struct Shared {
     requests: AtomicU64,
     feed: Feed,
     keys: Keys,
+    tap: Option<Arc<dyn Tap>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -122,13 +124,13 @@ fn clean(name: &str) -> String {
     name.trim().chars().filter(|c| !c.is_control()).take(40).collect()
 }
 
-pub(super) fn start_with(feed: Feed, port: u16, store: PathBuf, keys: Keys) -> std::io::Result<Handle> {
+pub(super) fn start_with(feed: Feed, port: u16, store: PathBuf, keys: Keys, tap: Option<Arc<dyn Tap>>) -> std::io::Result<Handle> {
     let listener = TcpListener::bind(("0.0.0.0", port))?;
     let port = listener.local_addr()?.port();
     let udp = UdpSocket::bind(("0.0.0.0", port))?;
     listener.set_nonblocking(true)?;
     udp.set_read_timeout(Some(Duration::from_millis(200)))?;
-    let shared = Arc::new(Shared { stop: AtomicBool::new(false), store: Mutex::new(Store::load(store)), pending: Mutex::new(None), requests: AtomicU64::new(0), feed, keys });
+    let shared = Arc::new(Shared { stop: AtomicBool::new(false), store: Mutex::new(Store::load(store)), pending: Mutex::new(None), requests: AtomicU64::new(0), feed, keys, tap });
     let s = shared.clone();
     let accept = std::thread::spawn(move || {
         let mut open: Vec<JoinHandle<()>> = Vec::new();
@@ -307,7 +309,7 @@ fn pair(s: &Shared, ws: &mut Socket, device: [u8; 16], name: String, committed: 
 /// A signed-in tablet: its own deck until it leaves, goes quiet or is forgotten.
 fn session(s: &Shared, ws: &mut Socket, device: [u8; 16], mut link: Session) {
     let actionmaps = keys::actionmaps_near(&crate::default_log(crate::find_game().as_ref()));
-    let mut deck = VirtualDeck::new(input((s.keys)(), Bindings::new(actionmaps)));
+    let mut deck = VirtualDeck::new(input((s.keys)(), Bindings::new(actionmaps)), s.tap.clone());
     let mut heard = Instant::now();
     let mut drawn: Option<Instant> = None;
     'live: while !s.stop.load(Ordering::Relaxed) {
@@ -384,7 +386,7 @@ mod tests {
     fn server_on(port: u16, dir: PathBuf, log: Log) -> std::io::Result<Handle> {
         let keys: Keys = Arc::new(move || Some(Box::new(Record(log.clone())) as Box<dyn KeySink>));
         let feed: Feed = Arc::new(|| (json!({ "sections": {} }), json!({})));
-        start_with(feed, port, dir.join("tablets.json"), keys)
+        start_with(feed, port, dir.join("tablets.json"), keys, None)
     }
 
     fn server() -> (Handle, Log, PathBuf) {

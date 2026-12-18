@@ -379,6 +379,7 @@ pub fn run(m: Monitor, interval: u64, overlay: bool) -> eframe::Result<()> {
             let live = Arc::new(Mutex::new(telemetry::Live::default()));
             let port_up = Arc::new(AtomicBool::new(false));
             telemetry::spawn(Arc::clone(&live), Arc::clone(&port_up));
+            let tap = crate::gameactions::Actions::start(Arc::clone(&port_up));
             {
                 let state = Arc::clone(&state);
                 let ctx = cc.egui_ctx.clone();
@@ -390,7 +391,7 @@ pub fn run(m: Monitor, interval: u64, overlay: bool) -> eframe::Result<()> {
                 });
             }
             let voice = voice_ui::VoiceUi::new(&cc.egui_ctx, Arc::clone(&live), Arc::clone(&state));
-            let tablet = crate::tablet_ui::TabletUi::load(Arc::clone(&live), Arc::clone(&state));
+            let tablet = crate::tablet_ui::TabletUi::load(Arc::clone(&live), Arc::clone(&state), tap);
             Ok(Box::new(Cockpit {
                 tablet,
                 voice,

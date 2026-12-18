@@ -8,6 +8,7 @@ use std::time::Duration;
 use eframe::egui::{self, RichText};
 use serde_json::{json, Value};
 
+use crate::gameactions::Tap;
 use crate::opendeck::tablet::{self, Handle, Options};
 use crate::telemetry::Live;
 
@@ -31,6 +32,7 @@ pub struct TabletUi {
     live: Arc<Mutex<Live>>,
     state: Arc<Mutex<String>>,
     server: Option<Handle>,
+    tap: Arc<dyn Tap>,
     on: bool,
     error: Option<String>,
     addresses: Vec<std::net::Ipv4Addr>,
@@ -40,8 +42,8 @@ pub struct TabletUi {
 
 impl TabletUi {
     /// `live` and `state`: the window's own telemetry and monitor snapshot.
-    pub fn load(live: Arc<Mutex<Live>>, state: Arc<Mutex<String>>) -> Self {
-        let mut ui = TabletUi { open: false, live, state, server: None, on: enabled(&settings()), error: None, addresses: Vec::new(), asked: None };
+    pub fn load(live: Arc<Mutex<Live>>, state: Arc<Mutex<String>>, tap: Arc<dyn Tap>) -> Self {
+        let mut ui = TabletUi { open: false, live, state, server: None, tap, on: enabled(&settings()), error: None, addresses: Vec::new(), asked: None };
         if ui.on {
             ui.start();
         }
@@ -49,7 +51,7 @@ impl TabletUi {
     }
 
     fn start(&mut self) {
-        let opts = Options { port: mfd_proto::PORT, demo: false };
+        let opts = Options { port: mfd_proto::PORT, demo: false, tap: Some(Arc::clone(&self.tap)) };
         match tablet::start(Arc::clone(&self.live), Arc::clone(&self.state), opts) {
             Ok(h) => {
                 self.addresses = h.addresses();

@@ -13,6 +13,8 @@ use serde_json::Value;
 
 use super::super::*;
 use crate::autoprofile::{Decider, Rule};
+use crate::gameactions::{Outcome, Tap};
+use std::sync::Arc;
 
 /// The key presser, as the plugin makes it. `None`: open the real virtual keyboard on first use.
 pub(super) fn input(keyboard: Option<Box<dyn KeySink>>, bindings: Bindings) -> Input {
@@ -36,6 +38,8 @@ pub(super) fn split(page: PageId) -> (Vec<Slot>, Vec<Slot>) {
 
 pub(super) struct VirtualDeck {
     input: Input,
+    /// the game's own action call, when it is on
+    tap: Option<Arc<dyn Tap>>,
     icons: Icons,
     insights: crate::smart::Insights,
     session: crate::session::Session,
@@ -52,9 +56,10 @@ pub(super) struct VirtualDeck {
 }
 
 impl VirtualDeck {
-    pub(super) fn new(input: Input) -> Self {
+    pub(super) fn new(input: Input, tap: Option<Arc<dyn Tap>>) -> Self {
         VirtualDeck {
             input,
+            tap,
             icons: Icons::new(),
             insights: Default::default(),
             session: crate::session::Session::new(false),
@@ -111,6 +116,15 @@ impl VirtualDeck {
         };
         // as the deck's Flight ready key: ship power is one key, so only press it on a dark ship
         if action == "ship" && which == "flightready" && ready_press(self.input.powered) != Ready::Press {
+            return;
+        }
+        // the game's own call first: it needs no binding and nothing is held, so nothing is pressed
+        let sent = self.tap.as_ref().is_some_and(|t| t.tap(game_action) == Outcome::Sent);
+        if sent {
+            if let Some(line) = press_line(game_action) {
+                crate::alerts::reload_voice_settings();
+                crate::alerts::say(line);
+            }
             return;
         }
         if let Some(codes) = self.input.bindings.combo(game_action) {
@@ -230,7 +244,21 @@ mod tests {
 
     fn deck() -> (VirtualDeck, Arc<Mutex<Vec<String>>>) {
         let log = Arc::new(Mutex::new(Vec::new()));
-        (VirtualDeck::new(input(Some(Box::new(Record(log.clone()))), Bindings::new(None))), log)
+        (VirtualDeck::new(input(Some(Box::new(Record(log.clone()))), Bindings::new(None)), None), log)
+    }
+
+    struct FakeTap(Outcome, Mutex<Vec<String>>);
+    impl Tap for FakeTap {
+        fn tap(&self, action: &str) -> Outcome {
+            self.1.lock().unwrap().push(action.to_string());
+            self.0
+        }
+    }
+
+    fn deck_with(answer: Outcome) -> (VirtualDeck, Arc<Mutex<Vec<String>>>, Arc<FakeTap>) {
+        let (log, tap) = (Arc::new(Mutex::new(Vec::new())), Arc::new(FakeTap(answer, Mutex::new(Vec::new()))));
+        let d = VirtualDeck::new(input(Some(Box::new(Record(log.clone()))), Bindings::new(None)), Some(tap.clone()));
+        (d, log, tap)
     }
 
     fn count(log: &Arc<Mutex<Vec<String>>>, what: &str) -> usize {
@@ -263,6 +291,34 @@ mod tests {
         let log = log.lock().unwrap();
         assert_eq!(log.len(), 2, "{log:?}");
         assert_eq!(log[0].replace("press", "release"), log[1]);
+    }
+
+    #[test]
+    fn a_tap_the_game_accepts_presses_no_key() {
+        let (mut d, log, tap) = deck_with(Outcome::Sent);
+        d.select(PageId::Flight);
+        d.key_down(PageId::Flight, GEAR);
+        d.key_up(PageId::Flight, GEAR);
+        assert_eq!(*tap.1.lock().unwrap(), ["v_toggle_landing_system"]);
+        assert!(log.lock().unwrap().is_empty(), "{:?}", log.lock().unwrap());
+    }
+
+    #[test]
+    fn a_tap_the_game_refuses_falls_back_to_the_key() {
+        let (mut d, log, tap) = deck_with(Outcome::Unavailable);
+        d.select(PageId::Flight);
+        d.key_down(PageId::Flight, GEAR);
+        d.key_up(PageId::Flight, GEAR);
+        assert_eq!(tap.1.lock().unwrap().len(), 1);
+        assert_eq!((count(&log, "press"), count(&log, "release")), (1, 1));
+    }
+
+    #[test]
+    fn a_press_for_another_page_never_reaches_the_game() {
+        let (mut d, _, tap) = deck_with(Outcome::Sent);
+        d.select(PageId::Combat);
+        d.key_down(PageId::Flight, GEAR);
+        assert!(tap.1.lock().unwrap().is_empty());
     }
 
     #[test]
