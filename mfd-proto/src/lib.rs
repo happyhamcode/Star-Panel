@@ -21,10 +21,12 @@ pub enum PageId {
     Missiles,
     OnFoot,
     Ground,
+    /// the tablet's own page: actions the deck has no key for
+    Systems,
 }
 
 impl PageId {
-    pub const ALL: [PageId; 9] = [Self::Startup, Self::Flight, Self::Combat, Self::Mining, Self::Salvage, Self::Turret, Self::Missiles, Self::OnFoot, Self::Ground];
+    pub const ALL: [PageId; 10] = [Self::Startup, Self::Flight, Self::Combat, Self::Mining, Self::Salvage, Self::Turret, Self::Missiles, Self::OnFoot, Self::Ground, Self::Systems];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -37,6 +39,7 @@ impl PageId {
             Self::Missiles => "missiles",
             Self::OnFoot => "onfoot",
             Self::Ground => "ground",
+            Self::Systems => "systems",
         }
     }
 
@@ -55,6 +58,7 @@ impl PageId {
             Self::Missiles => "MISSILES",
             Self::OnFoot => "ON FOOT",
             Self::Ground => "GROUND",
+            Self::Systems => "SYSTEMS",
         }
     }
 }
@@ -153,7 +157,7 @@ mod tests {
     #[test]
     fn page_ids_match_the_decks_names() {
         let ids: Vec<_> = PageId::ALL.iter().map(|p| p.id()).collect();
-        assert_eq!(ids, ["startup", "flight", "combat", "mining", "salvage", "turret", "missiles", "onfoot", "ground"]);
+        assert_eq!(ids, ["startup", "flight", "combat", "mining", "salvage", "turret", "missiles", "onfoot", "ground", "systems"]);
         assert_eq!(PageId::from_id("onfoot"), Some(PageId::OnFoot));
         assert_eq!(PageId::from_id("nope"), None);
     }

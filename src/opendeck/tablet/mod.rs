@@ -27,6 +27,10 @@ pub struct Options {
 struct PrintTap;
 
 impl Tap for PrintTap {
+    fn offers(&self, _: &str) -> bool {
+        false
+    }
+
     fn tap(&self, action: &str) -> Outcome {
         println!("trigger {action}");
         Outcome::Unavailable

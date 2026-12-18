@@ -28,6 +28,8 @@ pub enum Outcome {
 
 pub trait Tap: Send + Sync {
     fn tap(&self, action: &str) -> Outcome;
+    /// the game would do it if asked: the button needs no key binding
+    fn offers(&self, action: &str) -> bool;
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -65,6 +67,10 @@ impl Actions {
 }
 
 impl Tap for Actions {
+    fn offers(&self, action: &str) -> bool {
+        usable(&self.list.lock().unwrap_or_else(|e| e.into_inner()), action)
+    }
+
     fn tap(&self, action: &str) -> Outcome {
         if !usable(&self.list.lock().unwrap_or_else(|e| e.into_inner()), action) {
             return Outcome::Unavailable;

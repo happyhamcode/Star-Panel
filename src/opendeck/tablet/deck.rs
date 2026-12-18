@@ -21,8 +21,24 @@ pub(super) fn input(keyboard: Option<Box<dyn KeySink>>, bindings: Bindings) -> I
     Input { keyboard, bindings, held: HashMap::new(), taps: Default::default(), tap_down: None, tap_next: None, hold_until: HashMap::new(), powered: None, voice: Default::default(), voice_state: Value::Null }
 }
 
+/// The tablet's own page: thirteen buttons and two readouts. Nothing here ends a flight (no eject,
+/// emergency exit or self-destruct), and every button is a single press.
+const SYSTEMS: [(&str, &str); 15] = [
+    ("ship", "portlock"), ("ship", "portunlock"), ("ship", "dooropen"), ("ship", "doorclose"), ("ship", "doorlockall"),
+    ("ship", "doorunlockall"), ("ship", "turret1"), ("ship", "turret2"), ("ship", "turret3"), ("ship", "advhud"),
+    ("ship", "qdengage"), ("ship", "scanfire"), ("ship", "loadarea"), ("status", "hydrogen"), ("connection", "link"),
+];
+
+/// No key for it, and the game won't do it either (fields passed apart: the drawing borrows the rest).
+fn unbound(input: &mut Input, tap: Option<&dyn Tap>, game_action: &str) -> bool {
+    input.bindings.keyboard(game_action).is_none() && !tap.is_some_and(|t| t.offers(game_action))
+}
+
 /// A page's keys as (action, which), by slot.
 fn keys_of(page: PageId) -> Vec<(String, String)> {
+    if page == PageId::Systems {
+        return SYSTEMS.iter().map(|(a, w)| resolve(a, w)).collect();
+    }
     crate::deckbuild::page_keys(page.id()).into_iter().map(|(a, w)| resolve(a, w)).collect()
 }
 
@@ -100,6 +116,12 @@ impl VirtualDeck {
         }
     }
 
+    /// No key for it, and the game won't do it either.
+    #[cfg(test)]
+    fn unbound(&mut self, game_action: &str) -> bool {
+        unbound(&mut self.input, self.tap.as_deref(), game_action)
+    }
+
     pub(super) fn release_all(&mut self) {
         self.input.release_all();
     }
@@ -174,11 +196,11 @@ impl VirtualDeck {
             let slot = Slot(i as u8);
             let img = match action.as_str() {
                 "power" => {
-                    let unbound = self.input.bindings.keyboard(power_key(&which).2).is_none();
+                    let unbound = unbound(&mut self.input, self.tap.as_deref(), power_key(&which).2);
                     power(&mut self.icons, &which, unbound, &state)
                 }
                 "ship" | "foot" => {
-                    let unbound = self.input.bindings.keyboard(func(&action, &which).2).is_none();
+                    let unbound = unbound(&mut self.input, self.tap.as_deref(), func(&action, &which).2);
                     func_key(&mut self.icons, &action, &which, unbound, &state)
                 }
                 _ => self.icons.face(&info_face(&action, &which, false, &state)),
@@ -249,6 +271,10 @@ mod tests {
 
     struct FakeTap(Outcome, Mutex<Vec<String>>);
     impl Tap for FakeTap {
+        fn offers(&self, _: &str) -> bool {
+            self.0 == Outcome::Sent
+        }
+
         fn tap(&self, action: &str) -> Outcome {
             self.1.lock().unwrap().push(action.to_string());
             self.0
@@ -278,7 +304,7 @@ mod tests {
             let (bezel, tiles) = split(page);
             assert!(!bezel.is_empty() && bezel.len() <= 13, "{page:?}: {} buttons", bezel.len());
             assert!(!tiles.is_empty(), "{page:?}");
-            assert_eq!(bezel.len() + tiles.len(), crate::deckbuild::page_keys(page.id()).len(), "{page:?}");
+            assert_eq!(bezel.len() + tiles.len(), keys_of(page).len(), "{page:?}");
         }
     }
 
@@ -319,6 +345,59 @@ mod tests {
         d.select(PageId::Combat);
         d.key_down(PageId::Flight, GEAR);
         assert!(tap.1.lock().unwrap().is_empty());
+    }
+
+    /// What the game would end a flight with, or that has no business on a touch screen.
+    const NEVER: [&str; 4] = ["v_eject", "v_emergency_exit", "v_self_destruct", "v_exit_seat"];
+
+    #[test]
+    fn no_page_has_an_action_that_ends_a_flight() {
+        for page in PageId::ALL {
+            for (action, which) in keys_of(page) {
+                if matches!(action.as_str(), "ship" | "foot") {
+                    let game = func(&action, &which).2;
+                    assert!(!NEVER.contains(&game), "{page:?}: {game}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_systems_button_is_defined_and_sends_its_own_action() {
+        let mut seen = std::collections::HashSet::new();
+        for (action, which) in SYSTEMS.iter().take(13) {
+            assert_eq!(*action, "ship");
+            let f = SHIP_FUNCS.iter().find(|f| f.0 == *which).unwrap_or_else(|| panic!("{which} is not defined"));
+            assert!(seen.insert(f.2), "two buttons send {}", f.2);
+        }
+    }
+
+    #[test]
+    fn a_systems_button_sends_its_action_to_the_game() {
+        let (mut d, log, tap) = deck_with(Outcome::Sent);
+        d.select(PageId::Systems);
+        d.key_down(PageId::Systems, Slot(6));
+        d.key_up(PageId::Systems, Slot(6));
+        assert_eq!(*tap.1.lock().unwrap(), ["v_enter_remote_turret_1"]);
+        assert!(log.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_systems_page_draws_a_picture_for_every_key() {
+        let (mut d, _) = deck();
+        d.set_auto(false);
+        d.select(PageId::Systems);
+        let sent = d.tick(&crate::telemetry::sample_50(false), &snap(), Instant::now());
+        assert!(matches!(sent[0], ToTablet::Page { page: PageId::Systems, .. }));
+        assert_eq!(sent.iter().filter(|m| matches!(m, ToTablet::Picture { .. })).count(), 15);
+    }
+
+    #[test]
+    fn a_key_with_no_binding_is_not_unbound_when_the_game_offers_it() {
+        let (mut d, _) = deck();
+        assert!(d.unbound("v_enter_remote_turret_1"), "no key, no game call");
+        let (mut d, _, _) = deck_with(Outcome::Sent);
+        assert!(!d.unbound("v_enter_remote_turret_1"), "the game does it");
     }
 
     #[test]
