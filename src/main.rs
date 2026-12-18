@@ -31,6 +31,8 @@ mod ships;
 mod smart;
 mod steel;
 mod storage;
+mod map_view;
+mod crash;
 mod wikelo;
 mod strip;
 mod tablet_ui;
@@ -77,7 +79,9 @@ USAGE: star-panel [--log <Game.log>] [--interval <secs>] [--once | --app | --gui
   --gui             serve the dashboard at http://127.0.0.1:7942 (this PC only)
   --tablet          serve the tablet MFD app on your network (port 7943)
   --demo            with --tablet: made-up game data, key presses only printed
-  --port <n>        port for --gui (default 7942) or --tablet (default 7943)";
+  --port <n>        port for --gui (default 7942) or --tablet (default 7943)
+  --map [place]     open the harvestable map
+  --install-plugin  put Star-Panel's keys into OpenDeck";
 
 /// Services whose purpose is telemetry rather than gameplay.
 const TELEMETRY_SERVICES: &[&str] = &["trace.v1.TraceService", "analytics.v1.AnalyticsService"];
@@ -1035,7 +1039,11 @@ fn main() {
     #[cfg(windows)]
     win::attach_console();
     // OpenDeck starts plugins with its own arguments (-port, -pluginUUID, -registerEvent, -info)
-    if opendeck::launched_by_opendeck() {
+    let from_opendeck = opendeck::launched_by_opendeck();
+    // a crash leaves a line in logs/crash.log; the window also says so (the plugin only logs: a box
+    // popping up from OpenDeck would be a puzzle)
+    crash::install(!from_opendeck);
+    if from_opendeck {
         let m = Monitor {
             log: LogState::new(default_log(find_game().as_ref())),
             log_overridden: false,
@@ -1055,6 +1063,24 @@ fn main() {
         if !resources::open_map(place.as_deref()) {
             eprintln!("star-panel: the harvestable map wasn't found");
             std::process::exit(1);
+        }
+        return;
+    }
+    // put the plugin into OpenDeck, as Options > Deck does
+    if env::args().any(|a| a == "--install-plugin") {
+        match plugin::place() {
+            plugin::Place::NoOpenDeck => {
+                eprintln!("star-panel: OpenDeck isn't set up here: install it and start it once first");
+                std::process::exit(1);
+            }
+            plugin::Place::There(v) => println!("star-panel: the plugin is installed already ({v})"),
+            plugin::Place::Missing(_) => match plugin::install() {
+                Ok(m) => println!("star-panel: {m}"),
+                Err(e) => {
+                    eprintln!("star-panel: {e}");
+                    std::process::exit(1);
+                }
+            },
         }
         return;
     }
@@ -1141,7 +1167,11 @@ fn main() {
 
     if args.app {
         if let Err(e) = app::run(m, args.interval, args.overlay) {
-            eprintln!("could not open the window: {e}");
+            crash::log(&format!("the window couldn't open: {e}"));
+            crash::tell(&format!(
+                "Star-Panel's window couldn't open:\n\n{e}\n\nIt needs graphics that support OpenGL 2 or newer. Updating your graphics driver usually fixes this. The details are in {}.",
+                crate::dirs::data().join("logs").join("crash.log").display()
+            ));
             std::process::exit(1);
         }
         return;

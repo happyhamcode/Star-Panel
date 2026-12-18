@@ -154,6 +154,16 @@ pub fn unpack(gz: &'static [u8]) -> &'static str {
     s
 }
 
+/// A large built-in file, unpacked for writing it out (not kept in memory).
+#[macro_export]
+macro_rules! built_in_bytes {
+    ($name:literal) => {{
+        let mut v = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&include_bytes!(concat!(env!("OUT_DIR"), "/data/", $name, ".gz"))[..]), &mut v).expect("built-in file");
+        v
+    }};
+}
+
 /// The text of a data file: from the installed pack, else the built-in copy.
 pub fn text(name: &str, built_in: &'static str) -> &'static str {
     active().and_then(|p| p.files.get(name)).map(String::as_str).unwrap_or(built_in)
@@ -342,9 +352,14 @@ mod tests {
     fn the_published_pack_fits_this_program() {
         assert_eq!(hex(KEY).len(), 32);
         let latest: Value = serde_json::from_str(include_str!("../latest.json")).unwrap();
-        assert_eq!(latest["data2"]["pack"], built_in().pack);
+        // on GitHub's main, latest.json stays at the last release until the next one is out
+        // (tools/publish_main.py): it may be behind this program's data, never ahead of it
+        let pack = latest["data2"]["pack"].as_u64().unwrap() as u32;
+        assert!(pack <= built_in().pack, "latest.json announces data pack {pack}, newer than this program's {}", built_in().pack);
+        if pack == built_in().pack {
+            assert_eq!(latest["data2"]["game"], built_in().game.as_str());
+        }
         assert_eq!(latest["data2"]["format"], FORMAT);
-        assert_eq!(latest["data2"]["game"], built_in().game.as_str());
         let f = concat!(env!("CARGO_MANIFEST_DIR"), "/dist/star-panel-data-2.bin");
         if Path::new(f).exists() {
             assert_eq!(&check_file(f).unwrap(), built_in());

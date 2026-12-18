@@ -1,14 +1,16 @@
 # The Windows package, built from this source on GitHub's own machines, and tried on a real Windows.
-# Runs on every push to the source and tablet-mfd branches. The package is at the bottom of the run's page
+# Runs on every push to main or tablet-mfd that changes more than the website or the data. The package is at the bottom of the run's page
 # (Artifacts, GitHub login needed). It can be checked against this source with
 #   gh attestation verify star-panel-windows.zip --repo Narack1735/Star-Panel
 name: Windows package
 
 on:
   push:
-    branches: [source, tablet-mfd]
+    branches: [main, tablet-mfd]
+    paths-ignore: ['docs/**', 'latest.json', 'star-panel-data*.bin']
   pull_request:
-    branches: [source, tablet-mfd]
+    branches: [main, tablet-mfd]
+    paths-ignore: ['docs/**', 'latest.json', 'star-panel-data*.bin']
 
 permissions:
   contents: read
@@ -74,7 +76,12 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           rustup default $env:RUST_VERSION
       - name: Tests
-        run: cargo test --locked
+        run: |
+          cargo test --locked 2>&1 | Tee-Object -FilePath tests.txt
+          $code = $LASTEXITCODE
+          # the failing tests' names where they can be read without signing in
+          Select-String -Path tests.txt -Pattern '^test .* FAILED$|panicked at' | ForEach-Object { "::error::$($_.Line)" }
+          exit $code
 
   try:
     name: Try the package on Windows
@@ -91,16 +98,63 @@ jobs:
         run: |
           $p = Start-Process star-panel-windows\star-panel.exe --help -Wait -PassThru -NoNewWindow
           if ($p.ExitCode) { throw "star-panel.exe ended with $($p.ExitCode)" }
-      - name: The map window opens and stays open
+      - name: The plugin installs into OpenDeck's folder
         run: |
-          $map = (Resolve-Path star-panel-windows\harvestable_map.html).Path
-          $p = Start-Process star-panel-windows\star-panel-map.exe "`"$map`"" -PassThru -RedirectStandardError map.txt
-          if ($p.WaitForExit(15000)) {
-            $said = Get-Content map.txt -Raw
-            "::error::star-panel-map.exe closed by itself: $said"
+          New-Item -ItemType Directory -Force "$env:APPDATA\opendeck" | Out-Null
+          $p = Start-Process star-panel-windows\star-panel.exe --install-plugin -Wait -PassThru
+          if ($p.ExitCode) { throw "--install-plugin ended with $($p.ExitCode)" }
+          $d = "$env:APPDATA\opendeck\plugins\com.scforge.netmon.sdPlugin"
+          foreach ($f in 'manifest.json', 'bin\star-panel.exe', 'pi\ship.html') { if (-not (Test-Path "$d\$f")) { throw "$f is missing" } }
+          if ((Get-ChildItem "$d\mfd_modern\*.webp").Count -lt 50) { throw 'key pictures are missing' }
+          # the copy OpenDeck runs must start where it lies (a missing DLL ends it with -1073741515)
+          $p = Start-Process "$d\bin\star-panel.exe" --help -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode) { throw "the plugin's star-panel.exe ended with $($p.ExitCode)" }
+      - name: The map opens from Star-Panel and stays open
+        run: |
+          Start-Process star-panel-windows\star-panel.exe '--map', 'hurston'
+          Start-Sleep 20
+          $page = "$env:LOCALAPPDATA\star-panel\cache\map-page.html"
+          if (-not (Test-Path $page)) { "::error::the map page was not written to $page"; exit 1 }
+          if (-not (Get-Process star-panel-map -ErrorAction SilentlyContinue)) {
+            # once more by itself, to hear why
+            $p = Start-Process star-panel-windows\star-panel-map.exe "`"$page`"" -PassThru -RedirectStandardError map.txt
+            $null = $p.WaitForExit(15000)
+            "::error::the map window is not there: $(Get-Content map.txt -Raw)"
             exit 1
           }
-          Stop-Process -Id $p.Id -Force
+      - name: A picture of it
+        continue-on-error: true
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $r = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $b = New-Object System.Drawing.Bitmap $r.Width, $r.Height
+          [System.Drawing.Graphics]::FromImage($b).CopyFromScreen($r.Location, [System.Drawing.Point]::Empty, $r.Size)
+          $b.Save("$PWD\map.png")
+          Get-Process star-panel-map -ErrorAction SilentlyContinue | Stop-Process -Force
+      - name: The map inside Star-Panel's window
+        continue-on-error: true
+        run: |
+          $env:SC_NETMON_DEMO = '1'
+          $env:SC_NETMON_VIEW = 'map'
+          $p = Start-Process star-panel-windows\star-panel.exe -PassThru
+          Start-Sleep 30
+          if ($p.HasExited) { "::warning::star-panel.exe closed by itself ($($p.ExitCode)); GitHub's machines may have no graphics for its window" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $r = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $b = New-Object System.Drawing.Bitmap $r.Width, $r.Height
+          [System.Drawing.Graphics]::FromImage($b).CopyFromScreen($r.Location, [System.Drawing.Point]::Empty, $r.Size)
+          $b.Save("$PWD\inside.png")
+          $log = "$env:LOCALAPPDATA\star-panel\logs\map.log"
+          if (Test-Path $log) { "::notice::map.log: $((Get-Content $log) -join ' / ')" } else { "::notice::no map.log" }
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        with:
+          name: map-picture
+          path: |
+            map.png
+            inside.png
       # Tells us the name of a detection, if there is one. Doesn't fail the build: GitHub's machines
       # may run without Defender, and a false alarm is Microsoft's to clear.
       - name: What Microsoft Defender says

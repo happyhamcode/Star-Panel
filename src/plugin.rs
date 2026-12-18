@@ -1,5 +1,5 @@
 //! Keeps the OpenDeck plugin in step with the window. They're one program in two places, and
-//! updating Star-Panel can leave the plugin behind (on Windows it has its own install script).
+//! updating Star-Panel can leave the plugin behind. Options > Deck puts it in the first time.
 //! When the installed plugin is older than this window, the window says so and can copy the new
 //! one in. Placed keys and their settings live in OpenDeck's profiles and aren't touched.
 
@@ -46,6 +46,39 @@ pub struct Plugin {
     pub dismissed: bool,
 }
 
+/// Where the plugin stands, for Options > Deck.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Place {
+    /// OpenDeck hasn't been run here (it makes its folder on its first start)
+    NoOpenDeck,
+    /// not installed; the one to install is at hand, or isn't
+    Missing(bool),
+    /// installed, this version
+    There(String),
+}
+
+pub fn place() -> Place {
+    if !crate::dirs::opendeck().is_dir() {
+        return Place::NoOpenDeck;
+    }
+    match version_in(&installed_dir()) {
+        Some(v) => Place::There(v),
+        None => Place::Missing(shipped().is_some()),
+    }
+}
+
+/// Put the plugin in for the first time. OpenDeck may be open: it finds it when it starts again.
+pub fn install() -> Result<String, String> {
+    put_in()?;
+    Ok("The OpenDeck plugin is installed. Restart OpenDeck, then find the keys under Star-Panel in its list.".into())
+}
+
+fn put_in() -> Result<(), String> {
+    let (plugin, root) = shipped().ok_or("the plugin isn't beside this program; unpack the whole download and start Star-Panel from there")?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    copy_in(&plugin, &root, &exe, &installed_dir()).map_err(|e| e.to_string())
+}
+
 impl Plugin {
     /// Cheap to call every frame; looks at the disk every few seconds.
     pub fn tick(&mut self) {
@@ -74,9 +107,7 @@ fn do_update() -> Result<(), String> {
     if crate::deckbuild::opendeck_running() {
         return Err("close OpenDeck first".into());
     }
-    let (plugin, root) = shipped().ok_or("the new plugin isn't beside this program; install it from the download")?;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    copy_in(&plugin, &root, &exe, &installed_dir()).map_err(|e| e.to_string())?;
+    put_in()?;
     // keys placed with actions a version has replaced, as the installers do; the plugin itself is
     // in place, so trouble here is only left for the Deck builder to offer again
     if let Err(e) = crate::deckbuild::migrate_deck() {
@@ -101,9 +132,13 @@ fn copy_in(plugin: &Path, root: &Path, exe: &Path, dest: &Path) -> std::io::Resu
             copy_tree(&from, &dest.join(set), &|p| p.extension().is_some_and(|x| x == "webp" || x == "png"))?;
         }
     }
-    let map = root.join("harvestable_map.html");
-    if map.is_file() {
-        crate::dirs::save(&dest.join("harvestable_map.html"), std::fs::read(map)?)?;
+    // up to 1.1.0 the map page lay beside the program; it's built in now
+    let _ = std::fs::remove_file(dest.join("harvestable_map.html"));
+    // Windows: the program needs WebView2's loader beside it (the map inside the window) or it
+    // doesn't start at all, so the plugin's copy gets one too
+    let loader = exe.with_file_name("WebView2Loader.dll");
+    if loader.exists() {
+        crate::dirs::save(&dest.join("bin").join("WebView2Loader.dll"), std::fs::read(&loader)?)?;
     }
     let bin = dest.join("bin").join(EXE);
     crate::dirs::save(&bin, std::fs::read(exe)?)?;
@@ -149,8 +184,9 @@ mod tests {
         put("deck/mfd/visibility.png", "old keycap");
         put("deck/mfd/mine.png", "a picture of the user's own");
         put("pkg/data/mfd/notes.txt", "not a keycap");
-        put("pkg/harvestable_map.html", "new map");
+        put("deck/harvestable_map.html", "the map page up to 1.1.0");
         put("pkg/app", "new program");
+        put("pkg/WebView2Loader.dll", "the loader");
         put("deck/manifest.json", r#"{"Version":"0.2.0"}"#);
         put("deck/pi/ship.html", "old settings page");
         put(&format!("deck/bin/{EXE}"), "old program");
@@ -165,14 +201,20 @@ mod tests {
         assert_eq!(read("deck/mfd/visibility.webp"), "new keycap");
         assert!(!d.join("deck/mfd/visibility.png").exists(), "the old picture goes");
         assert_eq!(read("deck/mfd/mine.png"), "a picture of the user's own");
-        assert_eq!(read("deck/harvestable_map.html"), "new map");
+        assert!(!d.join("deck/harvestable_map.html").exists());
         assert_eq!(read(&format!("deck/bin/{EXE}")), "new program");
+        assert_eq!(read("deck/bin/WebView2Loader.dll"), "the loader", "the program can't start without it on Windows");
         assert!(!d.join("deck/mfd/notes.txt").exists());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(d.join("deck/bin").join(EXE)).unwrap().permissions().mode() & 0o111, 0o111, "it can be run");
         }
+        // and into a place where there was none (Install plugin)
+        let first = d.join("first");
+        copy_in(&root.join("opendeck/P"), &root, &d.join("pkg/app"), &first).unwrap();
+        assert_eq!(version_in(&first).as_deref(), Some("0.3.0"));
+        assert!(first.join("mfd/visibility.webp").exists() && first.join("bin").join(EXE).exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 

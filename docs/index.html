@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Star-Panel — Your Star Citizen Cockpit Companion</title>
+  <meta name="description" content="Star-Panel is a Star Citizen companion for Windows and Linux with live game telemetry, a 3D harvestable resource map, refinery calculations, blueprint and mission tracking, Wikelo checklists, and OpenDeck Stream Deck integration.">
+  <meta name="keywords" content="Star Citizen companion app, Star Citizen telemetry, Star Citizen resource map, Star Citizen refinery calculator, Star Citizen blueprint tracker, Star Citizen Wikelo checklist, Star Citizen Stream Deck, OpenDeck">
+  <meta name="author" content="Narack1735">
+  <meta name="theme-color" content="#070b11">
+  <link rel="canonical" href="https://narack1735.github.io/Star-Panel/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Star-Panel — Your Star Citizen Cockpit Companion">
+  <meta property="og:description" content="Live telemetry, resource intelligence, refinery planning, blueprints and Stream Deck integration for Star Citizen.">
+  <meta property="og:url" content="https://narack1735.github.io/Star-Panel/">
+  <meta property="og:image" content="https://github.com/Narack1735/Star-Panel/raw/main/docs/images/window-ship.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="favicon.png" type="image/png">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Star-Panel",
+    "applicationCategory": "GameApplication",
+    "operatingSystem": "Windows, Linux",
+    "description": "A Star Citizen cockpit companion with live telemetry, resource mapping, refinery calculations, blueprint and mission tracking, and OpenDeck integration.",
+    "downloadUrl": "https://github.com/Narack1735/Star-Panel",
+    "softwareVersion": "See GitHub repository for the latest release",
+    "author": {"@type": "Person", "name": "Narack1735"},
+    "isAccessibleForFree": true
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="#top" aria-label="Star-Panel home">
+      <img src="images/star-panel-icon.png" alt="" width="40" height="40">
+      <span class="brand-text"><b>Star-Panel</b><span>Star Citizen cockpit companion</span></span>
+    </a>
+    <button class="menu-toggle" aria-label="Open navigation" aria-expanded="false">☰</button>
+    <nav class="nav">
+      <a class="pill" href="#features">Features</a>
+      <a class="pill" href="#screenshots">Screenshots</a>
+      <a class="pill" href="#how-it-works">How it works</a>
+      <a class="pill" href="#reviews">Reviews</a>
+      <a class="pill pill-ok" href="#download">Download</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="hero-copy">
+        <div class="eyebrow"><span class="status-dot"></span> Windows + Linux · free · open source</div>
+        <h1>Your ship.<br><em>At a glance.</em></h1>
+        <p class="hero-lede">A cockpit companion for Star Citizen: live ship and body status, a 3D resource map, a refinery calculator, blueprints, crafting and Stream Deck keys, in one window beside the game.</p>
+        <div class="actions">
+          <a class="pill pill-big pill-fill" href="#download">Get Star-Panel ↓</a>
+          <a class="pill pill-big" href="https://github.com/Narack1735/Star-Panel" target="_blank" rel="noopener">View on GitHub ↗</a>
+        </div>
+        <p class="hero-note"><b>✓</b> Reads the game's own files on your PC. It never talks to CIG's servers.</p>
+      </div>
+      <a class="plate hero-shot" href="images/window-ship.png" target="_blank" rel="noopener">
+        <img src="images/window-ship.png" alt="The Star-Panel window during a mining run in a MISC Prospector" width="1280" height="900">
+      </a>
+
+      <div class="plate readouts">
+        <div class="kv"><small>Systems</small><strong class="blue">3</strong><span>Stanton, Pyro, Nyx</span></div>
+        <div class="kv"><small>Refinery methods</small><strong>9</strong><span>Compared side by side</span></div>
+        <div class="kv"><small>Blueprints</small><strong>857</strong><span>From missions, of 1,721 in all</span></div>
+        <div class="kv"><small>Telemetry</small><strong class="ok">Read-only</strong><span>Keys send only what you press</span></div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-tag">The companion</div>
+      <div class="intro-grid">
+        <h2>More awareness.<br><em>Less tab switching.</em></h2>
+        <div>
+          <p class="section-lede">Star-Panel keeps what you need in one place, so you can stay on flying, mining, salvaging, crafting and exploring.</p>
+          <p class="muted">It reads Star Citizen's local telemetry and log files on your own PC. It does not talk to CIG's servers or play for you. OpenDeck keys send only the game key you press.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="section-heading">
+        <div><div class="section-tag">Features</div><h2>Built for life in the 'verse.</h2></div>
+        <p class="muted">For the cockpit, the refinery, the crafting bench and your desk.</p>
+      </div>
+
+      <div class="feature-grid">
+        <article class="plate feature feature-wide">
+          <div>
+            <div class="plate-head"><span class="tab">Status</span></div>
+            <h3>Your cockpit, at a glance.</h3>
+            <p>Flight, shields, hull, fuel, vitals, quantum travel, server performance and your session. The window changes between ship and on-foot play, and can speak warnings out loud.</p>
+          </div>
+          <div class="demo">
+            <div class="cockpit-demo">
+              <div class="ring"><span>80%</span></div>
+              <div>
+                <div class="kv"><small>Shield level</small><strong>80%</strong></div>
+                <div class="bar"><i style="width:80%"></i></div>
+                <div class="kv" style="margin-top:12px"><small>Hull</small><strong>95%</strong></div>
+                <div class="bar ok"><i style="width:95%"></i></div>
+              </div>
+            </div>
+            <div class="fuel">
+              <div>H2 <b>90%</b><div class="bar"><i style="width:90%"></i></div></div>
+              <div>QT <b>12%</b><div class="bar bad"><i style="width:12%"></i></div></div>
+            </div>
+          </div>
+        </article>
+
+        <article class="plate feature">
+          <div class="plate-head"><span class="tab">Ship mining</span><span class="tag">Map</span></div>
+          <h3>Find what you can harvest.</h3>
+          <p>A 3D map of Stanton, Pyro and Nyx, with real planet surfaces and station shapes. Search a resource and see where ship mining, hand mining, salvage and plants are found.</p>
+          <div class="demo rows">
+            <div>Daymar</div>
+            <div><span>Silicon</span><span class="num">34.8%</span></div>
+            <div><span>Quartz</span><span class="num">34.7%</span></div>
+            <div><span>Agricium</span><span class="num">28.5%</span></div>
+          </div>
+        </article>
+
+        <article class="plate feature">
+          <div class="plate-head"><span class="tab">Refinery</span></div>
+          <h3>Make every refinery job count.</h3>
+          <p>Compare nine methods by time, cost, yield and profit, with station bonuses, UEX Corp prices and job countdowns.</p>
+          <div class="demo rows">
+            <div class="sub">Best refinery</div>
+            <div class="dimrow"><span>Silicon</span><span class="val">Levski <span class="ok">+8%</span></span></div>
+            <div class="dimrow"><span>Quartz</span><span class="val">ARC-L1 <span class="ok">+11%</span></span></div>
+            <div class="dimrow"><span>Agricium</span><span class="val">MIC-L1 <span class="ok">+8%</span></span></div>
+          </div>
+        </article>
+
+        <article class="plate feature">
+          <div class="plate-head"><span class="tab">Storage</span></div>
+          <h3>Know what you have, and how good it is.</h3>
+          <p>Save a refinery job's yield with its quality, and add gems or anything you already own. The craft view shows what you hold, and takes off what you use.</p>
+          <div class="demo rows">
+            <div class="sub">In storage</div>
+            <div><span>Iron</span><span class="val">1.94 SCU <span class="blue">Q 758</span></span></div>
+            <div><span>Aluminum</span><span class="val">0.31 SCU <span class="blue">Q 742</span></span></div>
+            <div><span>Beradom</span><span class="val">70 pieces <span class="blue">Q 640</span></span></div>
+          </div>
+        </article>
+
+        <article class="plate feature">
+          <div class="plate-head"><span class="tab">Blueprints</span></div>
+          <h3>Know where every blueprint comes from.</h3>
+          <p>Blueprints you receive are logged as you play. Browse the catalog, see which missions give each one, and plan a craft with your materials' quality.</p>
+          <div class="demo rows">
+            <div><span>P4-AR fire rate</span><span class="val blue">850.82 rpm</span></div>
+            <div class="dimrow"><span>Iron 758 counts as</span><span class="num">710</span></div>
+            <div class="bar"><i style="width:62%"></i></div>
+          </div>
+        </article>
+
+        <article class="plate feature">
+          <div class="plate-head"><span class="tab">Wikelo</span></div>
+          <h3>Bring everything on the first trip.</h3>
+          <p>A checklist for each of Wikelo's trades, 76 in all. Every trade keeps its own count, so nothing is promised twice, and one list shows all you still have to find.</p>
+          <div class="demo rows">
+            <div class="sub">Mirai Guardian Wikelo War Special</div>
+            <div><span>Ace Interceptor Helmet</span><span class="val ok">10 / 10</span></div>
+            <div><span>Irradiated Valakkar Pearl (Grade AA)</span><span class="val">8 / 15</span></div>
+            <div><span>Wikelo Favor</span><span class="val">12 / 20</span></div>
+          </div>
+        </article>
+
+        <article class="plate feature">
+          <div class="plate-head"><span class="tab">Deck</span></div>
+          <h3>Put your controls within reach.</h3>
+          <p>OpenDeck and Stream Deck keys for ship functions, with live state, dials and touch-strip readouts, and pages that switch with what you are doing.</p>
+          <div class="demo"><img class="deck-strip" src="images/deck-strip-steel.png" alt="Stream Deck keys in the Cockpit steel style: Gear up, Coupled, Lights, Doors shut" loading="lazy"></div>
+        </article>
+
+        <article class="plate feature">
+          <div class="plate-head"><span class="tab">Voice</span><span class="tag">Linux</span></div>
+          <h3>Say it, and your key is pressed.</h3>
+          <p>Say "computer, lower the landing gear" and Star-Panel presses your own key for it. 133 commands you can reword, training for your voice, and a deck key to talk. It all runs on your PC: no sound is saved or sent.</p>
+          <div class="demo rows">
+            <div class="sub">What it heard</div>
+            <div><span>lower the landing gear</span><span class="val">N</span></div>
+            <div><span>lights on</span><span class="val">L</span></div>
+            <div><span>request landing</span><span class="val">LALT+N</span></div>
+          </div>
+        </article>
+
+        <article class="plate feature">
+          <div class="plate-head"><span class="tab">Window</span></div>
+          <h3>Dress the cockpit your way.</h3>
+          <p>Brushed steel, hazard tape, holographic or carbon fibre. Holograms come in cyan, ice, amber or neon, carbon fibre in black, red or blue. Warnings keep their colours in every style.</p>
+          <div class="demo"><img class="deck-strip" src="images/window-styles-strip.png" alt="The same panel in four window styles: brushed steel, hazard tape, holographic and red carbon fibre" width="921" height="144" loading="lazy"></div>
+        </article>
+
+        <article class="plate feature feature-wide">
+          <div>
+            <div class="plate-head"><span class="tab">Platforms</span></div>
+            <h3>Windows and Linux.</h3>
+            <p>Packages for both. Install the one for your setup and get back to the 'verse.</p>
+          </div>
+          <div class="chips">
+            <span class="pill pill-blue">Windows</span>
+            <span class="pill pill-blue">Linux</span>
+            <span class="pill pill-ok">OpenDeck</span>
+            <span class="pill pill-warn">Stream Deck + / + XL</span>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="screenshots">
+      <div class="section-heading">
+        <div><div class="section-tag">In the app</div><h2>See Star-Panel in action.</h2></div>
+        <p class="muted">Click a picture to see it full size.</p>
+      </div>
+      <div class="shots">
+        <figure class="plate shot shot-big">
+          <a href="images/window-ship.png" target="_blank" rel="noopener"><img src="images/window-ship.png" alt="Star-Panel ship status window" loading="lazy"></a>
+          <figcaption><span class="tab">Cockpit</span> Flight, ship systems and status</figcaption>
+        </figure>
+        <figure class="plate shot">
+          <a href="images/harvestable-map.png" target="_blank" rel="noopener"><img src="images/harvestable-map.png" alt="Star-Panel 3D harvestable resource map" loading="lazy"></a>
+          <figcaption><span class="tab">Map</span> Where resources are</figcaption>
+        </figure>
+        <figure class="plate shot">
+          <a href="images/refinery.png" target="_blank" rel="noopener"><img src="images/refinery.png" alt="Star-Panel refinery calculator" loading="lazy"></a>
+          <figcaption><span class="tab">Refinery</span> Methods and returns</figcaption>
+        </figure>
+        <figure class="plate shot">
+          <a href="images/blueprints.png" target="_blank" rel="noopener"><img src="images/blueprints.png" alt="Star-Panel blueprint list" loading="lazy"></a>
+          <figcaption><span class="tab">Blueprints</span> Rewards and missions</figcaption>
+        </figure>
+        <figure class="plate shot">
+          <a href="images/craft-view.png" target="_blank" rel="noopener"><img src="images/craft-view.png" alt="Star-Panel craft planner" loading="lazy"></a>
+          <figcaption><span class="tab">Craft</span> What quality does</figcaption>
+        </figure>
+        <figure class="plate shot">
+          <a href="images/window-on-foot.png" target="_blank" rel="noopener"><img src="images/window-on-foot.png" alt="Star-Panel on-foot view" loading="lazy"></a>
+          <figcaption><span class="tab">On foot</span> Vitals and suit</figcaption>
+        </figure>
+        <figure class="plate shot">
+          <a href="images/voice-control.png" target="_blank" rel="noopener"><img src="images/voice-control.png" alt="Star-Panel voice control page with recognised commands" loading="lazy"></a>
+          <figcaption><span class="tab">Voice</span> Spoken commands</figcaption>
+        </figure>
+        <figure class="plate shot">
+          <a href="images/window-styles.png" target="_blank" rel="noopener"><img src="images/window-styles.png" alt="The Star-Panel window in every style and colour" loading="lazy"></a>
+          <figcaption><span class="tab">Styles</span> Four looks, seven colours</figcaption>
+        </figure>
+        <figure class="plate shot">
+          <a href="images/deck-keys-buttons.png" target="_blank" rel="noopener"><img src="images/deck-keys-buttons.png" alt="Deck function keys in the five deck styles" loading="lazy"></a>
+          <figcaption><span class="tab">Deck</span> Keys in five styles</figcaption>
+        </figure>
+      </div>
+      <p class="shots-note">More pictures, including every deck page, are in the <a href="https://github.com/Narack1735/Star-Panel#readme" target="_blank" rel="noopener">README on GitHub</a>.</p>
+    </section>
+
+    <section class="section" id="how-it-works">
+      <div class="trust">
+        <div class="plate trust-copy">
+          <span class="tab">How it works</span>
+          <h2>Your data stays<br><em>on your machine.</em></h2>
+          <p>Star-Panel reads the telemetry and log files the game writes on your PC. It does not connect to CIG's servers, change game files or play for you. Deck keys act only when you press them.</p>
+          <a class="link" href="https://github.com/Narack1735/Star-Panel#notes" target="_blank" rel="noopener">Read the technical notes ↗</a>
+        </div>
+        <div class="plate points">
+          <div><span class="tab">01</span><div><b>Local telemetry</b><p>Reads what the game writes on your PC.</p></div></div>
+          <div><span class="tab">02</span><div><b>Read-only</b><p>No contact with CIG's servers and no automation.</p></div></div>
+          <div><span class="tab">03</span><div><b>Windows + Linux</b><p>Packages for both.</p></div></div>
+          <div><span class="tab">04</span><div><b>Community data</b><p>UEX Corp market prices, cached.</p></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="reviews">
+      <div class="section-heading">
+        <div><div class="section-tag">Reviews</div><h2>What pilots say.</h2></div>
+        <p class="muted">Good or bad, honest reviews help others decide, and help Star-Panel get better.</p>
+      </div>
+      <div class="plate reviews">
+        <div class="review-intro">
+          <p>Used Star-Panel? Say what you fly, what works for you and what doesn't. You need a free GitHub account, so every review comes from a real one.</p>
+          <div class="actions">
+            <button class="pill pill-big pill-fill" id="reviews-open" type="button">Read and write reviews</button>
+            <a class="pill pill-big" href="https://github.com/Narack1735/Star-Panel" target="_blank" rel="noopener">★ Star on GitHub</a>
+          </div>
+          <p class="muted review-note" id="reviews-note">Reviews are kept in our GitHub Discussions and shown by giscus.app. Nothing is loaded from either until you press the button.</p>
+        </div>
+        <div id="reviews-here" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section class="section" id="download">
+      <div class="plate download">
+        <div>
+          <span class="tab">Download</span>
+          <h2>Take your place<br><em>in the cockpit.</em></h2>
+          <p>Download Star-Panel for your platform. Install steps and the latest changes are in the repository.</p>
+          <div class="actions">
+            <a class="pill pill-big pill-fill" href="https://github.com/Narack1735/Star-Panel/releases/latest/download/star-panel-windows.zip">Windows ↓</a>
+            <a class="pill pill-big pill-fill" href="https://github.com/Narack1735/Star-Panel/releases/latest/download/star-panel-linux-x86_64.tar.gz">Linux ↓</a>
+          </div>
+          <div class="download-meta">Free · open source (GPL-3.0) · always the latest build</div>
+          <div class="win-note">
+            <b>Windows: "Windows protected your PC"?</b>
+            <p>Star-Panel isn't code-signed yet, so SmartScreen warns about it like any new program from the internet. Click <b>More info</b>, then <b>Run anyway</b>. You only need to do this once.</p>
+            <p>To skip the warning altogether: before unpacking, right-click the zip, choose <b>Properties</b>, tick <b>Unblock</b> and click <b>OK</b>.</p>
+          </div>
+          <div class="win-note">
+            <b>Windows: "Virus detected"?</b>
+            <p>Some people get this when downloading 1.1.0, as <b>Trojan:Script/Ulthar.A!ml</b>. We think it's a false alarm: the <b>!ml</b> means a machine-learning guess, not a known virus. We've reported it to Microsoft and are waiting for their answer. Version 1.1.1 no longer contains the files we think caused it.</p>
+            <p>We've also applied to the <a class="link" href="https://signpath.org" target="_blank" rel="noopener">SignPath Foundation</a> for free code signing for open source projects. Until that's approved, Star-Panel for Windows is unsigned.</p>
+            <p>Please don't turn off your antivirus. If it blocks the download, wait for a cleared version, and <a class="link" href="https://github.com/Narack1735/Star-Panel/issues" target="_blank" rel="noopener">tell us the name it gives</a> (Windows Security, <b>Protection history</b>).</p>
+          </div>
+          <p class="sign-link"><a class="link" href="code-signing.html">Code signing policy</a> · <a class="link" href="code-signing.html#privacy">Privacy</a></p>
+          <details class="sums">
+            <summary>Check your download (SHA-256)</summary>
+            <p>Windows: in PowerShell, run <code>Get-FileHash star-panel-windows.zip</code>. A match means you have the file we published.</p>
+            <p>Windows zip<br><code id="sha-windows">9efaaa95ea1b4e51f292c4988a67ecd8592f4c8886e7b3e9d4155698838caa14</code></p>
+            <p>Linux tar.gz<br><code id="sha-linux">28bcd6f5b5afd4112e9daa25acd5481d5c02318de437f014a6e620f840d8002c</code></p>
+          </details>
+        </div>
+        <div class="download-icon">
+          <img src="images/star-panel-icon.png" alt="Star-Panel icon" width="200" height="200" loading="lazy">
+          <span>● Systems ready</span>
+        </div>
+      </div>
+      <div class="repo-strip">
+        <span>Want the source, install details or release notes?</span>
+        <a href="https://github.com/Narack1735/Star-Panel" target="_blank" rel="noopener">Star-Panel on GitHub ↗</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <a class="brand" href="#top"><img src="images/star-panel-icon.png" alt="" width="30" height="30"><b>Star-Panel</b></a>
+    <p>Independent community project. Not affiliated with Cloud Imperium Games.</p>
+    <p>Star Citizen® is a registered trademark of Cloud Imperium Rights LLC.</p>
+    <p>Source code under the <a href="https://github.com/Narack1735/Star-Panel/blob/main/LICENSE" target="_blank" rel="noopener">GNU GPL v3</a>.</p>
+    <a class="pill" href="https://github.com/Narack1735/Star-Panel" target="_blank" rel="noopener">GitHub ↗</a>
+  </footer>
+
+  <script>
+    const toggle = document.querySelector('.menu-toggle');
+    const nav = document.querySelector('.nav');
+    toggle.addEventListener('click', () => {
+      const open = nav.classList.toggle('nav-open');
+      toggle.setAttribute('aria-expanded', String(open));
+    });
+    nav.querySelectorAll('a').forEach(link => link.addEventListener('click', () => {
+      nav.classList.remove('nav-open');
+      toggle.setAttribute('aria-expanded', 'false');
+    }));
+
+    // Reviews: giscus shows one GitHub discussion. Both ids come from giscus.app once its app is on
+    // the repository and the category exists; without them the button opens Discussions instead.
+    const giscus = { repo: 'Narack1735/Star-Panel', repoId: 'R_kgDOWLGT_w', category: 'Reviews', categoryId: 'DIC_kwDOWLGT_84DNtvT' };
+    const openReviews = document.getElementById('reviews-open');
+    if (!giscus.categoryId) {
+      openReviews.textContent = 'Reviews on GitHub ↗';
+      document.getElementById('reviews-note').textContent = 'Reviews are kept in our GitHub Discussions.';
+    }
+    openReviews.addEventListener('click', () => {
+      if (!giscus.categoryId) {
+        window.open('https://github.com/' + giscus.repo + '/discussions', '_blank', 'noopener');
+        return;
+      }
+      const s = document.createElement('script');
+      s.src = 'https://giscus.app/client.js';
+      s.async = true;
+      s.crossOrigin = 'anonymous';
+      const set = {
+        repo: giscus.repo, 'repo-id': giscus.repoId, category: giscus.category, 'category-id': giscus.categoryId,
+        mapping: 'specific', term: 'Star-Panel reviews', strict: '1', 'reactions-enabled': '1',
+        'emit-metadata': '0', 'input-position': 'top', theme: 'dark', lang: 'en'
+      };
+      for (const [k, v] of Object.entries(set)) s.setAttribute('data-' + k, v);
+      const here = document.getElementById('reviews-here');
+      s.addEventListener('error', () => {
+        here.innerHTML = '<p>The reviews couldn\'t be loaded. They\'re also <a class="link" href="https://github.com/' + giscus.repo + '/discussions" target="_blank" rel="noopener">on GitHub</a>.</p>';
+      });
+      here.append(s);
+      openReviews.hidden = true;
+    });
+  </script>
+</body>
+</html>

@@ -21,10 +21,7 @@ for set in mfd mfd_steel mfd_hud mfd_crt mfd_modern; do
 done
 install -m 755 "$bin" "$dest/bin/star-panel"
 rm -f "$dest/bin/sc-netmon"                                       # the program's old name
-map="$here/map/harvestable_map.html"                              # in the published source
-[ -f "$map" ] || map="$here/../harvestables_report/harvestable_map.html"
-python3 -I "$here/tools/build_map.py" "$map"
-[ -f "$map" ] && cp "$map" "$dest/harvestable_map.html"
+rm -f "$dest/harvestable_map.html"                                # built into the program since 1.1.1
 echo "installed to $dest"
 # keys placed with the old single actions (removed from the plugin) move to the grouped ones;
 # needs OpenDeck closed, otherwise the window's Deck builder offers it later

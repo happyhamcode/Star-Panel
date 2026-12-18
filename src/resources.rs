@@ -427,25 +427,83 @@ pub fn map_id(id: &str) -> String {
     get().resolve(id).map(|p| p.id.clone()).unwrap_or_else(|| id.to_string())
 }
 
-/// The harvestable map page (the report next to the source folder, or the installed copy).
-pub fn map_path() -> Option<std::path::PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let mut cands = Vec::new();
-    for a in exe.ancestors().take(6) {
-        cands.push(a.join("harvestables_report").join("harvestable_map.html"));
-        cands.push(a.join("harvestable_map.html")); // installed copy (plugin folder, Windows package)
+/// The harvestable map page. It's built into the program: as a file in the Windows package, the planet
+/// pictures packed in it are what we think Defender took for malware ("Trojan:Script/Ulthar.A!ml").
+/// A web view needs a file, so it's written to the cache when the map is opened.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn map_page() -> Option<std::path::PathBuf> {
+    map_path()
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+/// The file's address, for a web view or browser. Windows' long path form (\\?\C:\...) isn't one.
+pub fn file_url(p: &std::path::Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
+    let s = match s.strip_prefix("//?/") {
+        Some(rest) => rest.strip_prefix("UNC/").map(|u| format!("//{u}")).unwrap_or_else(|| rest.to_string()),
+        None => s,
+    };
+    let mut out = String::from(if s.starts_with("//") { "file:" } else if s.starts_with('/') { "file://" } else { "file:///" });
+    for c in s.chars() {
+        match c {
+            ' ' => out.push_str("%20"),
+            '#' => out.push_str("%23"),
+            '%' => out.push_str("%25"),
+            '?' => out.push_str("%3F"),
+            _ => out.push(c),
+        }
     }
-    cands.push(crate::dirs::data().join("harvestable_map.html"));
-    cands.into_iter().find(|p| p.is_file())
+    out
+}
+
+/// A place asked for with a Map button, for the map inside the window (map_view.rs): None when
+/// nobody asked, Some(None) for the map without a place.
+static MAP_REQUEST: std::sync::Mutex<Option<Option<String>>> = std::sync::Mutex::new(None);
+/// Set by the window when it shows the map itself.
+pub static MAP_INSIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn take_map_request() -> Option<Option<String>> {
+    MAP_REQUEST.lock().ok()?.take()
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn map_data_script() -> String {
+    data_script()
+}
+
+fn map_path() -> Option<std::path::PathBuf> {
+    page_in(&crate::dirs::cache())
+}
+
+fn page_in(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    let out = dir.join("map-page.html");
+    let page = crate::built_in_bytes!("harvestable_map.html");
+    if std::fs::read(&out).is_ok_and(|have| have == page) {
+        return Some(out);
+    }
+    crate::dirs::save_cache(&out, page).ok()?;
+    Some(out)
 }
 
 /// Open the map at a place (by its map id): in Star-Panel's own map window (star-panel-map, a
 /// built-in web view with the refinery popup added), or the default browser if that can't start.
 pub fn open_map(place_id: Option<&str>) -> bool {
+    if MAP_INSIDE.load(std::sync::atomic::Ordering::Relaxed) {
+        if let Ok(mut r) = MAP_REQUEST.lock() {
+            *r = Some(place_id.map(String::from));
+            return true;
+        }
+    }
     let Some(path) = map_path() else { return false };
     if open_in_viewer(&path, place_id.map(map_id).as_deref()) {
         return true;
     }
+    open_map_in_browser(place_id)
+}
+
+/// The map in the default browser (a browser runs no script of ours, so the page gets the data in use).
+pub fn open_map_in_browser(place_id: Option<&str>) -> bool {
+    let Some(path) = map_path() else { return false };
     // a browser runs no script of ours: where the data is newer than the page's own, a copy with it
     let path = if crate::datapack::updated() { page_with_data(&path).unwrap_or(path) } else { path };
     let mut url = format!("file://{}", path.to_string_lossy().replace('\\', "/").replace(' ', "%20"));
@@ -527,6 +585,32 @@ fn open_in_viewer(map: &std::path::Path, place: Option<&str>) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn map_addresses() {
+        assert_eq!(file_url(std::path::Path::new(r"\\?\C:\Users\A B\map-page.html")), "file:///C:/Users/A%20B/map-page.html");
+        assert_eq!(file_url(std::path::Path::new("/home/you/map-page.html")), "file:///home/you/map-page.html");
+        // a Map button asks the window for the map when it shows it inside, and not otherwise
+        MAP_INSIDE.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(open_map(Some("hurston")));
+        assert_eq!(take_map_request(), Some(Some("hurston".into())));
+        assert_eq!(take_map_request(), None);
+        MAP_INSIDE.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    #[test]
+    fn the_map_page_is_built_in() {
+        let dir = std::env::temp_dir().join(format!("sp-map-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = page_in(&dir).unwrap();
+        let html = std::fs::read_to_string(&p).unwrap();
+        assert!(html.contains("const MAP_DATA = window.STAR_PANEL_MAP_DATA || {") && html.trim_end().ends_with("</html>"));
+        assert!(with_data(&html).is_some());
+        // one cut short (a full disk, say) is written again
+        std::fs::write(&p, "half").unwrap();
+        assert_eq!(std::fs::read_to_string(page_in(&dir).unwrap()).unwrap(), html);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn map_popup_carries_the_refinery_data() {

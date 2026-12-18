@@ -40,7 +40,7 @@ install -m 755 "$here/star-panel" "$app/star-panel"
 # the harvestable map window: needs the WebKitGTK 4.1 library (libwebkit2gtk-4.1-0); without it
 # the map opens in your browser instead
 [ -f "$here/star-panel-map" ] && install -m 755 "$here/star-panel-map" "$app/star-panel-map"
-[ -f "$here/harvestable_map.html" ] && cp "$here/harvestable_map.html" "$app/"
+rm -f "$app/harvestable_map.html"                                 # built in since 1.1.1
 # a copy of the plugin, so the window can renew the one in OpenDeck later
 rm -rf "$app/opendeck" && mkdir -p "$app/opendeck" && cp -r "$here/opendeck/." "$app/opendeck/"
 ln -sf "$app/star-panel" "$bin/star-panel"
@@ -85,7 +85,7 @@ if [ -d "$config/opendeck" ]; then
     cp -r "$here/opendeck/com.scforge.netmon.sdPlugin/." "$dest/"
     install -m 755 "$here/star-panel" "$dest/bin/star-panel"
     rm -f "$dest/bin/sc-netmon"
-    [ -f "$here/harvestable_map.html" ] && cp "$here/harvestable_map.html" "$dest/"
+    rm -f "$dest/harvestable_map.html"                            # built in since 1.1.1
     echo "  OpenDeck plugin: $dest  (restart OpenDeck; the keys are under \"Star-Panel\")"
 else
     echo "  OpenDeck not found (no $config/opendeck): plugin skipped. Install OpenDeck, run it once, then run ./install.sh again."

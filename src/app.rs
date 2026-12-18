@@ -218,6 +218,7 @@ struct Cockpit {
     /// the Blueprints view (and the log watcher behind it)
     blueprints: blueprints_ui::BlueprintsUi,
     wikelo: wikelo_ui::WikeloUi,
+    map: crate::map_view::MapView,
     /// the Voice view, and voice control itself
     voice: voice_ui::VoiceUi,
 }
@@ -338,7 +339,8 @@ struct DeckBuilder {
 
 impl Default for DeckBuilder {
     fn default() -> Self {
-        DeckBuilder { open: false, pages: crate::deckbuild::page_ids().into_iter().map(|(id, n)| (id, n, true)).collect(), rules: true, message: None, devices: Vec::new(), skip: Default::default(), old_keys: 0, old_pages: 0 }
+        // SC_NETMON_VIEW=deck: open, for pictures of the window
+        DeckBuilder { open: std::env::var("SC_NETMON_VIEW").is_ok_and(|v| v == "deck"), pages: crate::deckbuild::page_ids().into_iter().map(|(id, n)| (id, n, true)).collect(), rules: true, message: None, devices: Vec::new(), skip: Default::default(), old_keys: 0, old_pages: 0 }
     }
 }
 
@@ -428,6 +430,8 @@ pub fn run(m: Monitor, interval: u64, overlay: bool) -> eframe::Result<()> {
                 refinery: refinery_ui::RefineryUi::load(),
                 blueprints: blueprints_ui::BlueprintsUi::new(),
                 wikelo: wikelo_ui::WikeloUi::load(),
+                // SC_NETMON_VIEW=map: open on the map (pictures, and the Windows check on GitHub)
+                map: crate::map_view::MapView::new(std::env::var("SC_NETMON_VIEW").is_ok_and(|v| v == "map")),
             }))
         }),
     )
@@ -459,9 +463,16 @@ impl eframe::App for Cockpit {
         self.session.finish(); // closing the window mid-session still saves it
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        crate::resources::MAP_INSIDE.store(crate::map_view::INSIDE, std::sync::atomic::Ordering::Relaxed);
+        if self.map.poll() {
+            // a Map button: the map comes to the front
+            (self.refinery.open, self.blueprints.open, self.voice.open, self.wikelo.open) = (false, false, false, false);
+        }
         self.draw(ctx);
         crate::steel::restyle(ctx);
+        // last: the map view goes where its space was drawn
+        self.map.sync(ctx, frame);
     }
 }
 
@@ -791,6 +802,10 @@ impl Cockpit {
                 self.blueprints.view(ui, full, 8.0);
                 return;
             }
+            if self.map.open {
+                self.map.view(ui);
+                return;
+            }
             if self.wikelo.open {
                 let full = ui.available_size();
                 self.wikelo.view(ui, full);
@@ -917,6 +932,7 @@ impl Cockpit {
         // fit the window's height to the panels (top bar + central margins + tallest column)
         // the Blueprints (and missions) and Refinery views size the window too, game running or not
         let sized_view = self.blueprints.open || self.refinery.open || self.voice.open || self.wikelo.open;
+        let sized_view = sized_view && !self.map.open; // the map takes the window as it is
         self.autosize.tick(ctx, self.top_height + 20.0, has_cards || sized_view);
 
         // HIT warning light on: flash the whole window red along with it
@@ -1251,16 +1267,26 @@ impl Cockpit {
                 let (rt, rf, rl) = if self.refinery.open { ("Refinery", BLUE_TXT, BLUE_LINE) } else { ("Refinery", DIM, LINE2) };
                 if pill(ui, rt, rf, rl).interact(Sense::click()).on_hover_text("Refinery calculator: plan a job, compare the methods, start a countdown (Esc to go back)").clicked() {
                     self.refinery.open = !self.refinery.open;
+                    self.map.open = false;
                     (self.blueprints.open, self.voice.open, self.wikelo.open) = (false, false, false);
                 }
                 let (bt, bf, bl) = if self.blueprints.open { ("Blueprints", BLUE_TXT, BLUE_LINE) } else { ("Blueprints", DIM, LINE2) };
                 if pill(ui, bt, bf, bl).interact(Sense::click()).on_hover_text("Your crafting blueprints: by type, what you're missing, what each takes to craft (Esc to go back)").clicked() {
                     self.blueprints.open = !self.blueprints.open;
+                    self.map.open = false;
                     (self.refinery.open, self.voice.open, self.wikelo.open) = (false, false, false);
+                }
+                if crate::map_view::INSIDE {
+                    let (mt, mf, ml) = if self.map.open { ("Map", BLUE_TXT, BLUE_LINE) } else { ("Map", DIM, LINE2) };
+                    if pill(ui, mt, mf, ml).interact(Sense::click()).on_hover_text("The harvestable map (Esc to go back)").clicked() {
+                        self.map.open = !self.map.open;
+                        (self.refinery.open, self.blueprints.open, self.voice.open, self.wikelo.open) = (false, false, false, false);
+                    }
                 }
                 let (wt, wf, wl) = if self.wikelo.open { ("Wikelo", BLUE_TXT, BLUE_LINE) } else { ("Wikelo", DIM, LINE2) };
                 if pill(ui, wt, wf, wl).interact(Sense::click()).on_hover_text("Wikelo's trades: a checklist for each, so you have everything before you go (Esc to go back)").clicked() {
                     self.wikelo.open = !self.wikelo.open;
+                    self.map.open = false;
                     (self.refinery.open, self.blueprints.open, self.voice.open) = (false, false, false);
                 }
                 self.link_pill(ui, live);
@@ -1348,6 +1374,7 @@ impl Cockpit {
             let voice = self.voice.status().map(|(w, _)| w).unwrap_or(if self.voice.is_on() { "on" } else { "off" });
             if row(ui, "Voice control", voice, "Say a command and it presses your key (Esc to go back)") {
                 self.voice.open = !self.voice.open;
+                    self.map.open = false;
                 (self.refinery.open, self.blueprints.open, self.wikelo.open) = (false, false, false);
             }
             if row(ui, "Deck", crate::deckstyle::name(&crate::deckstyle::current()), "OpenDeck keys: style, and ready-made pages") {
@@ -1943,7 +1970,7 @@ fn resources_card(ui: &mut Ui, live: &Value) {
     let here = res::current_place(live);
     card(ui, |ui| {
         header(ui, title, |ui| {
-            if res::map_path().is_some() && ui.small_button("Map").on_hover_text("Open the harvestable map here").clicked() {
+            if ui.small_button("Map").on_hover_text("Open the harvestable map here").clicked() {
                 res::open_map(here.as_ref().map(|(p, _)| p.as_str()));
             }
         });
@@ -2274,6 +2301,34 @@ impl Cockpit {
         let mut open = true;
         let running = crate::deckbuild::opendeck_running();
         egui::Window::new("Deck").open(&mut open).collapsible(false).resizable(false).default_width(440.0).show(ctx, |ui| {
+            // the plugin itself: nothing below does anything without it
+            {
+                use crate::plugin::Place;
+                let place = crate::plugin::place();
+                let line = |t: &str, c: Color32| RichText::new(t.to_string()).size(12.0).color(c);
+                match &place {
+                    Place::There(_) => {}
+                    Place::NoOpenDeck => {
+                        ui.add(Label::new(line("OpenDeck isn't set up on this PC. Install it, start it once, then come back here to add Star-Panel's keys.", DIM)).wrap());
+                    }
+                    Place::Missing(false) => {
+                        ui.add(Label::new(line("Star-Panel's plugin isn't in OpenDeck yet, and it isn't beside this program. Unpack the whole download and start Star-Panel from there.", WARN)).wrap());
+                    }
+                    Place::Missing(true) => {
+                        ui.add(Label::new(line("Star-Panel's plugin isn't in OpenDeck yet.", WARN)).wrap());
+                        if ui.button("Install plugin").on_hover_text("Copies Star-Panel's keys into OpenDeck").clicked() {
+                            self.deck.message = Some(match crate::plugin::install() {
+                                Ok(m) => (m, true),
+                                Err(e) => (format!("Couldn't install the plugin: {e}"), false),
+                            });
+                        }
+                    }
+                }
+                if !matches!(place, Place::There(_)) {
+                    ui.add_space(6.0);
+                    ui.separator();
+                }
+            }
             ui.label(RichText::new("STYLE").size(10.5).color(DIM));
             let cur = crate::deckstyle::current();
             ui.horizontal_wrapped(|ui| {

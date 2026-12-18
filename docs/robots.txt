@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://narack1735.github.io/Star-Panel/sitemap.xml

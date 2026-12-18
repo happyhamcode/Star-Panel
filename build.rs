@@ -20,8 +20,10 @@ fn packed_data() -> Result<(), Box<dyn std::error::Error>> {
     use std::io::Write;
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR")?).join("data");
     std::fs::create_dir_all(&out)?;
-    for name in ["names.tsv", "map-data.json", "scorg_ships.tsv", "crafting.json", "sc-refinery-prices.json", "sc-refinery-data.json", "vtol.tsv", "blueprints.tsv", "missions.json", "map-refineries.js", "rides.tsv", "wikelo.json"] {
-        let from = format!("data/{name}");
+    // the harvestable map's page (tools/build_map.py puts it there)
+    let mut files = vec![("map/harvestable_map.html".to_string(), "harvestable_map.html")];
+    files.extend(["names.tsv", "map-data.json", "scorg_ships.tsv", "crafting.json", "sc-refinery-prices.json", "sc-refinery-data.json", "vtol.tsv", "blueprints.tsv", "missions.json", "map-refineries.js", "rides.tsv", "wikelo.json"].map(|n| (format!("data/{n}"), n)));
+    for (from, name) in files {
         println!("cargo:rerun-if-changed={from}");
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
         gz.write_all(&std::fs::read(&from)?)?;

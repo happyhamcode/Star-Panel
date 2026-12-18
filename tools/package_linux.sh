@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Put together the Star-Panel Linux package: dist/star-panel-linux-x86_64.tar.gz
-# (program, map window, OpenDeck plugin with icons, harvestable map, installer, menu entry, README).
+# (program, map window, OpenDeck plugin with icons, installer, menu entry, README).
 # The binaries are built in the Ubuntu 24.04 builder (tools/build_linux_compat.sh), so the package
 # runs on Ubuntu 24.04 and newer; the build stops if anything needs a newer glibc than MAX_GLIBC.
 # STAR_PANEL_HOST_BUILD=1 packages the host build (target/release) instead, without the check.
@@ -8,6 +8,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$here"
 MAX_GLIBC=2.39   # Ubuntu 24.04
+python3 -I tools/build_map.py   # the map page, for build.rs to pack
 if [ "${STAR_PANEL_HOST_BUILD:-0}" = 1 ]; then
     rel=target/release
 else
@@ -35,10 +36,6 @@ cp -r opendeck/com.scforge.netmon.sdPlugin "$out/opendeck/"
 rm -rf "$plugin/bin" && mkdir -p "$plugin/bin"
 mkdir -p "$plugin/mfd" && cp data/mfd/*.webp "$plugin/mfd/"
 for s in steel hud crt modern; do mkdir -p "$plugin/mfd_$s" && cp data/mfd_$s/*.webp "$plugin/mfd_$s/"; done
-map="$here/map/harvestable_map.html"                              # in the published source
-[ -f "$map" ] || map="$here/../harvestables_report/harvestable_map.html"
-python3 -I tools/build_map.py "$map"   # the page's own copy of data/map-data.json
-cp "$map" "$out/harvestable_map.html"
 install -m 755 packaging/linux/install.sh packaging/linux/uninstall.sh "$out/"
 install -m 644 packaging/linux/star-panel.desktop packaging/linux/70-star-panel-uinput.rules "$out/"
 mkdir -p "$out/icons" && install -m 644 packaging/linux/icons/*.png "$out/icons/"   # the app icon, 16-512 px
