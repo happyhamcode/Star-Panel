@@ -42,6 +42,7 @@ mod refinery;
 mod refinery_calc;
 mod crafting;
 mod deckbuild;
+mod gameactions;
 mod deckstyle;
 mod setup;
 mod shields;

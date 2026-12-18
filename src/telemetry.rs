@@ -209,7 +209,7 @@ pub fn passphrase() -> Option<String> {
     std::fs::read_to_string(passphrase_file()).ok().and_then(|s| clean(&s))
 }
 
-fn passphrase_file() -> std::path::PathBuf {
+pub(crate) fn passphrase_file() -> std::path::PathBuf {
     crate::dirs::config().join("telemetry-passphrase")
 }
 
