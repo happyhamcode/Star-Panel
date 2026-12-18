@@ -6,7 +6,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 /// Bumped whenever a message changes. `Hello` must stay the first variant of both enums with the
 /// same fields, so that two different versions can still tell each other apart.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const PORT: u16 = 7943;
 
 /// The deck's pages, as deckbuild.rs names them.
@@ -125,6 +125,11 @@ pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, DecodeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_version_moved_with_the_wire_format() {
+        assert_eq!(VERSION, 2);
+    }
 
     #[test]
     fn every_message_round_trips() {

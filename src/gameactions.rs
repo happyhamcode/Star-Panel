@@ -48,7 +48,22 @@ fn outcome(status: i32) -> Outcome {
     if status == TriggerGameActionStatus::Ok as i32 { Outcome::Sent } else { Outcome::Unavailable }
 }
 
-type Job = (String, Sender<Outcome>);
+/// What to ask, when it was asked, and where to answer.
+type Job = (String, Instant, Sender<Outcome>);
+
+/// Longest a call to the game may take: shorter than `ANSWER`, so the worker answers before the
+/// caller gives up and presses the key.
+const CALL: Duration = Duration::from_millis(300);
+
+/// The caller has already pressed the key for it: running it now would do the action twice.
+fn expired(sent: Instant) -> bool {
+    sent.elapsed() >= ANSWER
+}
+
+/// Run a call on the worker's runtime; None if the game doesn't answer in time.
+fn call<F: std::future::Future>(rt: &tokio::runtime::Runtime, f: F) -> Option<F::Output> {
+    rt.block_on(async { tokio::time::timeout(CALL, f).await }).ok()
+}
 
 pub struct Actions {
     list: Arc<Mutex<Vec<Listed>>>,
@@ -76,7 +91,7 @@ impl Tap for Actions {
             return Outcome::Unavailable;
         }
         let (reply, answer) = channel();
-        let sent = self.jobs.lock().unwrap_or_else(|e| e.into_inner()).send((action.to_string(), reply));
+        let sent = self.jobs.lock().unwrap_or_else(|e| e.into_inner()).send((action.to_string(), Instant::now(), reply));
         sent.ok().and_then(|_| answer.recv_timeout(ANSWER).ok()).unwrap_or(Outcome::Unavailable)
     }
 }
@@ -105,10 +120,10 @@ fn work(list: &Mutex<Vec<Listed>>, port_up: &AtomicBool, jobs: &Receiver<Job>) {
             }
             if let Some(c) = client.as_mut().filter(|_| listed.elapsed() >= REFRESH) {
                 listed = Instant::now();
-                match rt.block_on(c.list_triggerable_actions(request(ListTriggerableActionsRequest {}))) {
-                    Ok(r) => set(r.into_inner().actions.into_iter().map(|a| Listed { name: a.action_name, holdable: a.holdable }).collect()),
-                    Err(_) => {
-                        // off in the game, locked, or gone: no list means keys
+                match call(&rt, c.list_triggerable_actions(request(ListTriggerableActionsRequest {}))) {
+                    Some(Ok(r)) => set(r.into_inner().actions.into_iter().map(|a| Listed { name: a.action_name, holdable: a.holdable }).collect()),
+                    _ => {
+                        // off in the game, locked, hung or gone: no list means keys
                         set(Vec::new());
                         client = None;
                     }
@@ -116,12 +131,15 @@ fn work(list: &Mutex<Vec<Listed>>, port_up: &AtomicBool, jobs: &Receiver<Job>) {
             }
         }
         match jobs.recv_timeout(Duration::from_millis(100)) {
-            Ok((name, reply)) => {
+            Ok((name, sent, reply)) => {
                 let mut done = Outcome::Unavailable;
-                if let Some(c) = client.as_mut() {
-                    if let Ok(r) = rt.block_on(c.trigger_game_action(request(TriggerGameActionRequest { action_name: name, hold_ms: None }))) {
-                        done = outcome(r.into_inner().status);
-                    }
+                if let Some(c) = client.as_mut().filter(|_| !expired(sent)) {
+                    done = match call(&rt, c.trigger_game_action(request(TriggerGameActionRequest { action_name: name, hold_ms: None }))) {
+                        Some(Ok(r)) => outcome(r.into_inner().status),
+                        Some(Err(_)) => Outcome::Unavailable,
+                        // sent, no answer: the game may well have done it, and pressing the key too would do it twice
+                        None => Outcome::Sent,
+                    };
                 }
                 let _ = reply.send(done);
             }
@@ -156,6 +174,21 @@ mod tests {
             assert_eq!(outcome(s as i32), Outcome::Unavailable, "{s:?}");
         }
         assert_eq!(outcome(99), Outcome::Unavailable);
+    }
+
+    #[test]
+    fn a_job_the_caller_has_given_up_on_is_not_run() {
+        assert!(!expired(Instant::now()));
+        assert!(expired(Instant::now().checked_sub(ANSWER + Duration::from_millis(1)).unwrap()));
+    }
+
+    #[test]
+    fn a_call_that_hangs_is_cut_off() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let t = Instant::now();
+        assert!(call(&rt, async { tokio::time::sleep(Duration::from_secs(30)).await }).is_none());
+        assert!(t.elapsed() < ANSWER, "the worker must answer before the caller gives up");
+        assert_eq!(call(&rt, async { 7 }), Some(7));
     }
 
     #[test]

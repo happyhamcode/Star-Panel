@@ -131,6 +131,12 @@ impl Live {
                 return v.clone();
             }
         }
+        self.own_value()
+    }
+
+    /// This PC's own game, whatever else is on screen: what a tablet paired to this PC gets, so a
+    /// button can't press keys here for a ship that is on another PC.
+    pub fn own_value(&self) -> Value {
         let now = Instant::now();
         let sections: serde_json::Map<String, Value> = self
             .sections
@@ -635,6 +641,7 @@ mod tests {
         live.remote.as_mut().unwrap().1 = Instant::now().checked_sub(Duration::from_secs(30)).unwrap();
         assert_eq!(live.to_value()["connected"], false);
         live.set_remote(Some(theirs));
+        assert_eq!(live.own_value()["connected"], false, "a tablet on this PC must not see the other PC's ship");
         live.set_remote(None);
         assert_eq!(live.to_value()["connected"], false);
     }

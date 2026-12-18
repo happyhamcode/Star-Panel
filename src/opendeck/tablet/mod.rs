@@ -62,7 +62,7 @@ pub fn start(live: Arc<Mutex<telemetry::Live>>, snap: Arc<Mutex<String>>, opts: 
         Arc::new(move || (sample.clone(), json!({ "pid": 1 })))
     } else {
         Arc::new(move || {
-            let live = live.lock().map(|l| l.to_value()).unwrap_or(Value::Null);
+            let live = live.lock().map(|l| l.own_value()).unwrap_or(Value::Null);
             let snap = snap.lock().ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
             (live, snap)
         })

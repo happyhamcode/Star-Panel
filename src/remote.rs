@@ -166,6 +166,12 @@ fn retry(tried: SocketAddr, home: SocketAddr, moved: Option<SocketAddr>) -> Sock
     }
 }
 
+/// Pair with a PC we don't know only when the user picked it, or when there is no PC saved yet.
+/// Else something else answering at the saved address would be taken for the game PC.
+fn may_pair(saved: Option<&str>, name: &str, asked: bool) -> bool {
+    asked || saved.is_none() || saved == Some(name)
+}
+
 fn poll(ws: &mut Socket) -> Result<Option<Option<ToTablet>>, End> {
     match ws.read() {
         Ok(Message::Binary(b)) => decode(&b).map(|m| Some(Some(m))).map_err(|_| End::Lost),
@@ -341,7 +347,8 @@ impl Net {
                 None if self.asked => self.pair(ws)?,
                 None => return Err(self.forgotten()),
             },
-            None => self.pair(ws)?,
+            None if may_pair(self.saved.pc.as_ref().map(|p| p.name.as_str()), &pc, self.asked) => self.pair(ws)?,
+            None => return Err(End::Lost),
         };
         let link = Session::new(&secret, &nonce, &mine);
         send(ws, &ToPc::Auth(link.tablet_proof()))?;
@@ -416,6 +423,13 @@ impl Net {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unknown_pc_is_paired_only_when_asked_for_or_when_there_is_none_yet() {
+        assert!(may_pair(None, "A", false));
+        assert!(may_pair(Some("A"), "B", true));
+        assert!(!may_pair(Some("A"), "B", false), "another PC took the saved address");
+    }
 
     #[test]
     fn retries_take_turns_between_home_and_a_new_address() {
