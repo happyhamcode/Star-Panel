@@ -202,6 +202,7 @@ struct Cockpit {
     phrase: (String, &'static str),
     deck: DeckBuilder,
     tablet: crate::tablet_ui::TabletUi,
+    remote: crate::remote_ui::RemoteUi,
     autosize: AutoSize,
     top_height: f32,
     // voice callouts and notices
@@ -392,8 +393,10 @@ pub fn run(m: Monitor, interval: u64, overlay: bool) -> eframe::Result<()> {
             }
             let voice = voice_ui::VoiceUi::new(&cc.egui_ctx, Arc::clone(&live), Arc::clone(&state));
             let tablet = crate::tablet_ui::TabletUi::load(Arc::clone(&live), Arc::clone(&state), tap);
+            let remote = crate::remote_ui::RemoteUi::load(Arc::clone(&live));
             Ok(Box::new(Cockpit {
                 tablet,
+                remote,
                 voice,
                 state,
                 live,
@@ -771,6 +774,7 @@ impl Cockpit {
         }
         self.deck_dialog(ctx);
         self.tablet.show(ctx);
+        self.remote.show(ctx);
         self.voice_dialog(ctx);
         self.update_dialog(ctx);
 
@@ -1386,6 +1390,9 @@ impl Cockpit {
             }
             if row(ui, "Tablet", self.tablet.status(), "The Star-Panel MFD app on a tablet") {
                 self.tablet.open = !self.tablet.open;
+            }
+            if row(ui, "Game PC", self.remote.status(), "Show the game that runs on another PC") {
+                self.remote.open = !self.remote.open;
             }
             let look = crate::steel::look();
             ui.add_space(4.0);

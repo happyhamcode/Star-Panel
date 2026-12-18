@@ -78,6 +78,8 @@ pub enum ToPc {
     KeyUp { page: PageId, slot: Slot },
     SetAuto(bool),
     Ping,
+    /// another PC's dashboard: send the game's data as `ToTablet::Feed`
+    WantFeed,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -91,6 +93,9 @@ pub enum ToTablet {
     Picture { page: PageId, slot: Slot, png: Vec<u8> },
     Vitals(Option<Vitals>),
     Status { game: bool, auto: bool },
+    /// JSON `{"live": …, "snap": …}`: the game's telemetry and this PC's monitor snapshot, for a
+    /// dashboard on another PC (sent only to a signed-in device that sent `WantFeed`)
+    Feed(Vec<u8>),
 }
 
 /// Levels from 0 to 1; shields in the order front, back, left, right, top, bottom.

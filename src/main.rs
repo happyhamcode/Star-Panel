@@ -43,6 +43,8 @@ mod refinery_calc;
 mod crafting;
 mod deckbuild;
 mod gameactions;
+mod remote;
+mod remote_ui;
 mod deckstyle;
 mod setup;
 mod shields;

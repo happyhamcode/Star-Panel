@@ -23,6 +23,8 @@ use pb::{TelemetryStreamRequest, TelemetryStreamResponse};
 const ENDPOINT: &str = "http://127.0.0.1:2942";
 /// A section not refreshed for this long is treated as gone (e.g. you left the seat).
 const STALE: Duration = Duration::from_secs(3);
+/// Another PC's data, when it was last heard: older than this, it isn't shown.
+const REMOTE_STALE: Duration = Duration::from_secs(5);
 /// No frame for this long means the stream has stalled; reconnect.
 const SILENT: Duration = Duration::from_secs(10);
 const MAX_EVENTS: usize = 100;
@@ -42,6 +44,8 @@ pub struct Live {
     events: VecDeque<(u64, String)>,
     /// every event ever received, so readers can tell which ones are new
     events_total: u64,
+    /// the game's data from another PC (Options > Game PC), and when it arrived
+    remote: Option<(Value, Instant)>,
 }
 
 impl Live {
@@ -110,7 +114,23 @@ impl Live {
         self.to_value().to_string()
     }
 
+    /// Show another PC's game instead of this PC's (None: back to this PC's own).
+    pub fn set_remote(&mut self, data: Option<Value>) {
+        self.remote = data.map(|v| (v, Instant::now()));
+    }
+
+    /// Another PC's game is on screen (heard from lately).
+    #[cfg(test)]
+    pub fn has_remote(&self) -> bool {
+        self.remote.as_ref().is_some_and(|(_, at)| at.elapsed() <= REMOTE_STALE)
+    }
+
     pub fn to_value(&self) -> Value {
+        if let Some((v, at)) = &self.remote {
+            if at.elapsed() <= REMOTE_STALE {
+                return v.clone();
+            }
+        }
         let now = Instant::now();
         let sections: serde_json::Map<String, Value> = self
             .sections
@@ -597,5 +617,25 @@ mod passphrase_tests {
         }
         assert_eq!(refused(tonic::Status::unauthenticated("no")), LOCKED);
         assert!(refused(tonic::Status::unavailable("busy")).contains("busy"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_data_replaces_the_game_and_goes_stale() {
+        let mut live = Live::default();
+        assert_eq!(live.to_value()["connected"], false);
+        let theirs = json!({ "connected": true, "sections": {}, "from": "the game PC" });
+        live.set_remote(Some(theirs.clone()));
+        assert_eq!(live.to_value(), theirs);
+        // the link went quiet: no stale data shown as live
+        live.remote.as_mut().unwrap().1 = Instant::now().checked_sub(Duration::from_secs(30)).unwrap();
+        assert_eq!(live.to_value()["connected"], false);
+        live.set_remote(Some(theirs));
+        live.set_remote(None);
+        assert_eq!(live.to_value()["connected"], false);
     }
 }

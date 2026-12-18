@@ -21,6 +21,9 @@ use crate::gameactions::Tap;
 use crate::keys::{self, Bindings, KeySink};
 
 /// The live telemetry and the monitor's snapshot, as they are now.
+/// How often a dashboard on another PC gets the game's data.
+const FEED_EVERY: Duration = Duration::from_millis(500);
+
 pub(super) type Feed = Arc<dyn Fn() -> (Value, Value) + Send + Sync>;
 /// Where key presses go; None opens the real virtual keyboard.
 pub(super) type Keys = Arc<dyn Fn() -> Option<Box<dyn KeySink>> + Send + Sync>;
@@ -312,6 +315,8 @@ fn session(s: &Shared, ws: &mut Socket, device: [u8; 16], mut link: Session) {
     let mut deck = VirtualDeck::new(input((s.keys)(), Bindings::new(actionmaps)), s.tap.clone());
     let mut heard = Instant::now();
     let mut drawn: Option<Instant> = None;
+    // a dashboard on another PC asked for the game's data: when it was last sent
+    let mut feeding: Option<Option<Instant>> = None;
     'live: while !s.stop.load(Ordering::Relaxed) {
         let mut waiting = false;
         match poll(ws) {
@@ -325,6 +330,7 @@ fn session(s: &Shared, ws: &mut Socket, device: [u8; 16], mut link: Session) {
                     ToPc::KeyDown { page, slot } => deck.key_down(page, slot),
                     ToPc::KeyUp { page, slot } => deck.key_up(page, slot),
                     ToPc::SetAuto(on) => deck.set_auto(on),
+                    ToPc::WantFeed => feeding = feeding.or(Some(None)),
                     ToPc::Ping => {}
                     _ => break,
                 }
@@ -344,6 +350,13 @@ fn session(s: &Shared, ws: &mut Socket, device: [u8; 16], mut link: Session) {
             break;
         }
         let (live, snap) = (s.feed)();
+        if feeding.is_some_and(|at| at.is_none_or(|t| t.elapsed() >= FEED_EVERY)) {
+            feeding = Some(Some(Instant::now()));
+            let frame = ToTablet::Feed(serde_json::to_vec(&serde_json::json!({ "live": live, "snap": snap })).unwrap_or_default());
+            if send(ws, &frame).is_err() {
+                break;
+            }
+        }
         for m in deck.tick(&live, &snap, Instant::now()) {
             if send(ws, &m).is_err() {
                 break 'live;
@@ -387,6 +400,23 @@ mod tests {
         let keys: Keys = Arc::new(move || Some(Box::new(Record(log.clone())) as Box<dyn KeySink>));
         let feed: Feed = Arc::new(|| (json!({ "sections": {} }), json!({})));
         start_with(feed, port, dir.join("tablets.json"), keys, None)
+    }
+
+    fn server_feeding(feed: Feed) -> (Handle, PathBuf) {
+        let (log, dir) = (Log::default(), folder());
+        let keys: Keys = Arc::new(move || Some(Box::new(Record(log.clone())) as Box<dyn KeySink>));
+        (start_with(feed, 0, dir.join("tablets.json"), keys, None).unwrap(), dir)
+    }
+
+    /// The next Feed frame, parsed.
+    fn feed_frame(c: &mut Client) -> serde_json::Value {
+        loop {
+            match c.recv() {
+                Some(ToTablet::Feed(b)) => return serde_json::from_slice(&b).unwrap(),
+                Some(_) => {}
+                None => panic!("the PC closed without a feed"),
+            }
+        }
     }
 
     fn server() -> (Handle, Log, PathBuf) {
@@ -500,6 +530,84 @@ mod tests {
         c.send(ToPc::KeyDown { page: PageId::Startup, slot: Slot(0) });
         wait(|| (lines(&log, "press") == 1).then_some(()));
         (h, log, c)
+    }
+
+    #[test]
+    fn a_device_that_asks_gets_feed_frames() {
+        let feed: Feed = Arc::new(|| (json!({ "connected": true, "sections": {} }), json!({ "cpu": 7 })));
+        let (h, _) = server_feeding(feed);
+        let mut c = Client::connect(&h);
+        let (secret, _) = c.pair(&h, true);
+        assert!(c.auth(&secret));
+        c.send(ToPc::WantFeed);
+        c.send(ToPc::Ping); // a slow debug draw of the first page must not look like a silent device
+        let a = feed_frame(&mut c);
+        assert_eq!(a["live"]["connected"], true);
+        assert_eq!(a["snap"]["cpu"], 7);
+        c.send(ToPc::Ping);
+        let t = Instant::now();
+        feed_frame(&mut c);
+        assert!(t.elapsed() >= Duration::from_millis(300), "at most about twice a second");
+    }
+
+    #[test]
+    fn a_device_that_never_asks_gets_no_feed() {
+        let (h, _, _) = server();
+        let mut c = Client::connect(&h);
+        let (secret, _) = c.pair(&h, true);
+        assert!(c.auth(&secret));
+        c.send(ToPc::Ping);
+        let until = Instant::now() + Duration::from_millis(1500);
+        while Instant::now() < until {
+            assert!(!matches!(c.recv(), Some(ToTablet::Feed(_))));
+            c.send(ToPc::Ping);
+        }
+    }
+
+    /// The other end of it: a Star-Panel on a second PC pairs, follows, and lets go on forget.
+    #[test]
+    fn a_second_pc_shows_this_pcs_game_and_lets_go_when_forgotten() {
+        use crate::remote::{self, Status};
+        let feed: Feed = Arc::new(|| (json!({ "connected": true, "sections": {}, "from": "the game PC" }), json!({})));
+        let (h, _) = server_feeding(feed);
+        let live = Arc::new(Mutex::new(crate::telemetry::Live::default()));
+        let r = remote::start(folder(), live.clone());
+        r.connect(std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, h.port())));
+        let ask = wait(|| h.pending());
+        assert!(matches!(wait(|| Some(r.status()).filter(|s| matches!(s, Status::Code(_)))), Status::Code(c) if c == ask.code));
+        h.answer(ask.id, true);
+        wait(|| Some(r.status()).filter(|s| matches!(s, Status::Connected(_))));
+        assert!(r.paired().is_some());
+        wait(|| live.lock().unwrap().has_remote().then_some(()));
+        assert_eq!(live.lock().unwrap().to_value()["from"], "the game PC");
+        r.forget();
+        wait(|| (!live.lock().unwrap().has_remote()).then_some(()));
+        assert_eq!(r.paired(), None);
+    }
+
+    #[test]
+    fn feed_is_not_sent_before_signing_in() {
+        let (h, _, _) = server();
+        let mut c = Client::connect(&h);
+        c.send(ToPc::WantFeed);
+        while let Some(m) = c.recv() {
+            assert!(!matches!(m, ToTablet::Feed(_)), "{m:?}");
+        }
+    }
+
+    #[test]
+    fn feed_has_no_secret() {
+        let feed: Feed = Arc::new(|| (json!({ "sections": {} }), json!({})));
+        let (h, dir) = server_feeding(feed);
+        let mut c = Client::connect(&h);
+        let (secret, _) = c.pair(&h, true);
+        assert!(c.auth(&secret));
+        c.send(ToPc::WantFeed);
+        let a = feed_frame(&mut c);
+        // exactly the game's data and the monitor snapshot, nothing of ours
+        assert_eq!(a.as_object().unwrap().keys().collect::<Vec<_>>(), ["live", "snap"]);
+        let saved = std::fs::read_to_string(dir.join("tablets.json")).unwrap();
+        assert!(!a.to_string().contains(&saved[..20.min(saved.len())]));
     }
 
     #[test]
