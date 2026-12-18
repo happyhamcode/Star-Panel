@@ -1,10 +1,4 @@
-//! The game's own alet mut done = Outcome::Unavailable;
-                if let Some(c) = client.as_mut() {
-                    if let Ok(r) = rt.block_on(c.trigger_game_action(request(TriggerGameActionRequest { action_name: name, hold_ms: None }))) {
-                        done = outcome(r.into_inner().status);
-                    }
-                }
-                let _ = reply.send(done);tion call (`TriggerGameAction`): a tablet button asks the game to do an action by
+//! The game's own action call (`TriggerGameAction`): a tablet button asks the game to do an action by
 //! name, so it works even when the player has no key bound to it and the game needn't be in front.
 //!
 //! Used only when a person touched a button, never because telemetry changed. The game has it off
@@ -117,8 +111,13 @@ fn work(list: &Mutex<Vec<Listed>>, port_up: &AtomicBool, jobs: &Receiver<Job>) {
         }
         match jobs.recv_timeout(Duration::from_millis(100)) {
             Ok((name, reply)) => {
-                let done = client.as_mut().map(|c| rt.block_on(c.trigger_game_action(request(TriggerGameActionRequest { action_name: name, hold_ms: None }))));
-                let _ = reply.send(done.and_then(Result::ok).map_or(Outcome::Unavailable, |r| outcome(r.into_inner().status)));
+                let mut done = Outcome::Unavailable;
+                if let Some(c) = client.as_mut() {
+                    if let Ok(r) = rt.block_on(c.trigger_game_action(request(TriggerGameActionRequest { action_name: name, hold_ms: None }))) {
+                        done = outcome(r.into_inner().status);
+                    }
+                }
+                let _ = reply.send(done);
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
