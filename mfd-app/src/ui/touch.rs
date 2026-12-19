@@ -79,34 +79,40 @@ impl Touches {
     }
 }
 
-/// Button side and gap for an area: five rows tall, at least five buttons wide.
-fn cell(area: Rect) -> (f32, f32) {
-    let c = (area.height() / 5.0).min(area.width() / 7.0);
-    (c * 0.9, c)
+/// Buttons per side: the left column takes the extra one.
+fn split_sides(n: usize) -> (usize, usize) {
+    let n = n.min(13);
+    (n.div_ceil(2), n / 2)
 }
 
-/// The buttons round the edge: five across the top, then four down each side.
+/// Button side and the space round it: the rows are as tall as the left column needs.
+fn cell(area: Rect, n: usize) -> (f32, f32) {
+    let rows = split_sides(n).0.max(5) as f32;
+    let row = area.height() / rows;
+    let side = (row * 0.88).min(area.width() * 0.16);
+    (side, row)
+}
+
+/// The buttons down both sides, like the buttons of a real MFD: the first half on the left, top to
+/// bottom, then the rest on the right.
 pub fn bezel_rects(area: Rect, n: usize) -> Vec<Rect> {
-    let (side, c) = cell(area);
-    let inset = (c - side) / 2.0;
-    let across = (area.width() - c) / 4.0;
-    let row = area.height() / 5.0;
+    let (side, row) = cell(area, n);
+    let (left, _) = split_sides(n);
+    let margin = 6.0;
     (0..n.min(13))
         .map(|i| {
-            let corner = match i {
-                0..=4 => pos2(area.left() + i as f32 * across + inset, area.top() + inset),
-                5..=8 => pos2(area.left() + inset, area.top() + (i - 4) as f32 * row + inset),
-                _ => pos2(area.right() - c + inset, area.top() + (i - 8) as f32 * row + inset),
-            };
-            Rect::from_min_size(corner, vec2(side, side))
+            let (col, at) = if i < left { (0, i) } else { (1, i - left) };
+            let x = if col == 0 { area.left() + margin } else { area.right() - margin - side };
+            Rect::from_min_size(pos2(x, area.top() + at as f32 * row + (row - side) / 2.0), vec2(side, side))
         })
         .collect()
 }
 
-/// The screen inside the buttons.
-pub fn centre_rect(area: Rect) -> Rect {
-    let (_, c) = cell(area);
-    Rect::from_min_max(pos2(area.left() + c, area.top() + c.max(area.height() / 5.0)), pos2(area.right() - c, area.bottom()))
+/// The screen between the two columns.
+pub fn centre_rect(area: Rect, n: usize) -> Rect {
+    let (side, _) = cell(area, n);
+    let edge = side + 6.0 + 16.0;
+    Rect::from_min_max(pos2(area.left() + edge, area.top()), pos2(area.right() - edge, area.bottom()))
 }
 
 #[cfg(test)]
@@ -174,18 +180,32 @@ mod tests {
     }
 
     #[test]
-    fn thirteen_bezel_rects_fit_without_overlap() {
+    fn buttons_sit_on_the_two_sides_only_and_the_middle_is_left_clear() {
         for (w, h) in [(1280.0, 736.0), (2560.0, 1520.0), (800.0, 420.0)] {
             let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h));
-            let r = bezel_rects(area, 13);
-            assert_eq!(r.len(), 13);
-            let middle = centre_rect(area);
-            for (i, a) in r.iter().enumerate() {
-                assert!(area.contains_rect(*a), "{w}x{h} #{i} outside");
-                assert!(!a.intersects(middle), "{w}x{h} #{i} over the centre");
-                assert!(a.width() >= 48.0, "{w}x{h} too small to touch");
-                assert!(r.iter().skip(i + 1).all(|b| !a.intersects(*b)), "{w}x{h} #{i} overlaps");
+            for n in [1, 4, 9, 12, 13] {
+                let r = bezel_rects(area, n);
+                assert_eq!(r.len(), n);
+                let middle = centre_rect(area, n);
+                for (i, a) in r.iter().enumerate() {
+                    assert!(area.contains_rect(*a), "{w}x{h} n={n} #{i} outside");
+                    assert!(!a.intersects(middle), "{w}x{h} n={n} #{i} over the centre");
+                    assert!(a.width() >= 48.0, "{w}x{h} n={n} too small to touch");
+                    assert!(r.iter().skip(i + 1).all(|b| !a.intersects(*b)), "{w}x{h} n={n} #{i} overlaps");
+                    let on_left = a.center().x < area.center().x;
+                    assert_eq!(on_left, i < n.div_ceil(2), "{w}x{h} n={n} #{i} on the wrong side");
+                }
+                assert!(middle.width() > w * 0.5, "{w}x{h}: the middle is the screen");
             }
         }
+    }
+
+    #[test]
+    fn left_column_runs_top_to_bottom_then_the_right() {
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 736.0));
+        let r = bezel_rects(area, 13);
+        assert!(r[..7].windows(2).all(|w| w[0].top() < w[1].top()), "left, top to bottom");
+        assert!(r[7..].windows(2).all(|w| w[0].top() < w[1].top()), "right, top to bottom");
+        assert!(r[7].left() > r[6].left());
     }
 }

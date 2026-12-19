@@ -6,7 +6,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 /// Bumped whenever a message changes. `Hello` must stay the first variant of both enums with the
 /// same fields, so that two different versions can still tell each other apart.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 pub const PORT: u16 = 7943;
 
 /// The deck's pages, as deckbuild.rs names them.
@@ -96,6 +96,22 @@ pub enum ToTablet {
     /// JSON `{"live": …, "snap": …}`: the game's telemetry and this PC's monitor snapshot, for a
     /// dashboard on another PC (sent only to a signed-in device that sent `WantFeed`)
     Feed(Vec<u8>),
+    /// what became of a button press, so the screen can say why one did nothing
+    Pressed { page: PageId, slot: Slot, how: Pressed },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Pressed {
+    /// the game did it by itself
+    Game,
+    /// the PC pressed the key bound to it
+    Key,
+    /// the game said no (its status code) and there is no key bound
+    Refused(u8),
+    /// the game wasn't asked or didn't answer, and no key is bound
+    NoKey,
+    /// held back on purpose (the ship is already on)
+    Skipped,
 }
 
 /// Levels from 0 to 1; shields in the order front, back, left, right, top, bottom.
@@ -128,7 +144,7 @@ mod tests {
 
     #[test]
     fn the_version_moved_with_the_wire_format() {
-        assert_eq!(VERSION, 2);
+        assert_eq!(VERSION, 3);
     }
 
     #[test]

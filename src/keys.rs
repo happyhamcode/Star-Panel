@@ -245,6 +245,11 @@ impl Bindings {
     }
 
     /// The codes to send for an action; None if it has no key (or one that can't be sent).
+    #[cfg(test)]
+    pub fn unbind(&mut self, action: &str) {
+        self.overrides.insert(action.to_string(), String::new());
+    }
+
     pub fn combo(&mut self, action: &str) -> Option<Vec<u16>> {
         parse_combo(&self.keyboard(action)?)
     }

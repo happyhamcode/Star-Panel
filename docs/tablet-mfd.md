@@ -24,7 +24,14 @@ After that the app connects by itself.
   tapping a page holds it until that changes.
 - The middle of the screen shows shields, hull, fuel, and a line with speed, altitude (above the
   ground when the radar reads, else above sea level) and g.
+- The buttons run down the left and right edges like a real MFD; the middle is the screen with the
+  shields, hull, fuel, speed, altitude, g and the warning tiles. Key pictures are always drawn in the
+  Glass HUD style, whatever your deck is set to.
 - A button stays pressed as long as your finger is on it. Slide off to let go.
+- **Every press says what it came to**, on the button for a moment: *SENT TO GAME* (the game did it),
+  *KEY PRESSED*, *NO KEY BOUND* (give the function a key in the game), *GAME: FILTERED* /
+  *OPEN THE MAP* / *TOO FAST* … (the game turned the action down and no key is bound), or *ALREADY ON*.
+  If a button seems dead, this line tells you why. The PC's console prints the same.
 - A greyed picture or a dash means the game isn't reporting it. Much of this needs the 5.0 PTU.
 - **UNBOUND**: give the function a keyboard key in the game.
 - The key presses go to the window in front, so keep the game focused.

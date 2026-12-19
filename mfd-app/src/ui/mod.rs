@@ -14,15 +14,30 @@ use eframe::egui::{self, Color32};
 use crate::net::{self, Cmd, Event};
 use mfd_proto::VERSION;
 
-pub(crate) const BG: Color32 = Color32::from_rgb(0x0b, 0x0f, 0x14);
-pub(crate) const PANEL: Color32 = Color32::from_rgb(0x12, 0x18, 0x21);
-pub(crate) const LINE: Color32 = Color32::from_rgb(0x24, 0x30, 0x42);
-pub(crate) const TEXT: Color32 = Color32::from_rgb(0xd8, 0xe1, 0xec);
-pub(crate) const DIM: Color32 = Color32::from_rgb(0x87, 0x96, 0xa8);
-pub(crate) const OK: Color32 = Color32::from_rgb(0x3d, 0xdc, 0x97);
-pub(crate) const WARN: Color32 = Color32::from_rgb(0xf5, 0xb9, 0x42);
-pub(crate) const BAD: Color32 = Color32::from_rgb(0xff, 0x5d, 0x6c);
-pub(crate) const INFO: Color32 = Color32::from_rgb(0x4c, 0xc3, 0xff);
+// Star Citizen's cockpit glass: near-black blue, thin cyan lines, amber for warnings, red for alarms.
+pub(crate) const BG: Color32 = Color32::from_rgb(0x03, 0x07, 0x0c);
+pub(crate) const PANEL: Color32 = Color32::from_rgb(0x08, 0x13, 0x1c);
+pub(crate) const LINE: Color32 = Color32::from_rgb(0x1f, 0x5a, 0x73);
+pub(crate) const TEXT: Color32 = Color32::from_rgb(0xdc, 0xf4, 0xff);
+pub(crate) const DIM: Color32 = Color32::from_rgb(0x7f, 0xa6, 0xba);
+pub(crate) const OK: Color32 = Color32::from_rgb(0x5f, 0xe8, 0xc4);
+pub(crate) const WARN: Color32 = Color32::from_rgb(0xff, 0xb0, 0x2e);
+pub(crate) const BAD: Color32 = Color32::from_rgb(0xff, 0x4d, 0x4d);
+pub(crate) const INFO: Color32 = Color32::from_rgb(0x4f, 0xd8, 0xff);
+
+/// Rajdhani (headings and numbers) and Share Tech Mono (labels), both under the SIL Open Font
+/// Licence (assets/fonts): the squared, technical look of the game's own screens.
+fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert("rajdhani".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../../assets/fonts/Rajdhani-SemiBold.ttf"))));
+    fonts.font_data.insert("sharetech".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../../assets/fonts/ShareTechMono-Regular.ttf"))));
+    for (family, name) in [(egui::FontFamily::Proportional, "rajdhani"), (egui::FontFamily::Monospace, "sharetech")] {
+        if let Some(list) = fonts.families.get_mut(&family) {
+            list.insert(0, name.into()); // the built-in fonts stay behind for any glyph these lack
+        }
+    }
+    ctx.set_fonts(fonts);
+}
 
 enum Screen {
     Find,
@@ -54,6 +69,7 @@ impl App {
         style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(18.0));
         ctx.set_theme(egui::Theme::Dark);
         ctx.set_style(style);
+        install_fonts(ctx);
         let wake = ctx.clone();
         let (cmd, events) = net::spawn(data, move || wake.request_repaint());
         App { cmd, events, screen: Screen::Find, found: Vec::new(), looked: None, notice: None, mfd: Default::default() }

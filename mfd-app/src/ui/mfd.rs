@@ -1,17 +1,20 @@
-//! The MFD: the PC's key pictures round the edge, the ship's levels and information keys on the
-//! screen in the middle, and the pages along the bottom.
+//! The MFD: buttons down the left and right edges like the real thing, the ship's levels and
+//! readouts in the middle, and the pages along the bottom.
 
 use std::collections::HashMap;
 use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
 
-use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, TextureHandle};
-use mfd_proto::{PageId, Slot, ToPc, ToTablet, Vitals};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, TextureHandle};
+use mfd_proto::{PageId, Pressed, Slot, ToPc, ToTablet, Vitals};
 
 use super::touch::{bezel_rects, centre_rect, Phase, Touches};
-use super::{BAD, DIM, INFO, LINE, OK, PANEL, TEXT, WARN};
+use super::{BAD, BG, DIM, INFO, LINE, OK, PANEL, TEXT, WARN};
 use crate::net::Cmd;
 
-const TABS: f32 = 64.0;
+const TABS: f32 = 54.0;
+/// How long a button keeps saying what its press came to.
+const FLASH: Duration = Duration::from_millis(1400);
 
 #[derive(Default)]
 pub(super) struct Mfd {
@@ -27,6 +30,49 @@ pub(super) struct Mfd {
     touches: Touches,
     /// this screen sends real touch events; until one arrives, the mouse stands in
     real_touch: bool,
+    /// what the last press of each button came to, as the PC reported
+    flash: HashMap<Slot, (Pressed, Instant)>,
+}
+
+/// The colour and short word for what a press came to.
+fn flash_style(how: Pressed) -> (Color32, String) {
+    match how {
+        Pressed::Game => (INFO, "SENT TO GAME".into()),
+        Pressed::Key => (TEXT, "KEY PRESSED".into()),
+        Pressed::NoKey => (BAD, "NO KEY BOUND".into()),
+        Pressed::Refused(code) => (WARN, format!("GAME: {}", refusal(code))),
+        Pressed::Skipped => (WARN, "ALREADY ON".into()),
+    }
+}
+
+/// The game's reason for turning an action down.
+fn refusal(code: u8) -> &'static str {
+    match code {
+        2 => "UNKNOWN ACTION",
+        3 => "OPEN THE MAP",
+        4 => "TOO FAST",
+        5 => "FAILED",
+        6 => "CAN'T HOLD",
+        7 => "FILTERED",
+        _ => "SAID NO",
+    }
+}
+
+fn chamfer(r: Rect, c: f32) -> Vec<Pos2> {
+    vec![pos2(r.left() + c, r.top()), pos2(r.right(), r.top()), pos2(r.right(), r.bottom() - c), pos2(r.right() - c, r.bottom()), pos2(r.left(), r.bottom()), pos2(r.left(), r.top() + c)]
+}
+
+/// A cut-corner panel with a thin line round it.
+fn panel(p: &egui::Painter, r: Rect, cut: f32, fill: Color32, stroke: Stroke) {
+    p.add(Shape::convex_polygon(chamfer(r, cut), fill, stroke));
+}
+
+/// Short bracket marks on the four corners of a screen.
+fn brackets(p: &egui::Painter, r: Rect, len: f32, stroke: Stroke) {
+    for (corner, dx, dy) in [(r.left_top(), 1.0, 1.0), (r.right_top(), -1.0, 1.0), (r.left_bottom(), 1.0, -1.0), (r.right_bottom(), -1.0, -1.0)] {
+        p.line_segment([corner, corner + vec2(len * dx, 0.0)], stroke);
+        p.line_segment([corner, corner + vec2(0.0, len * dy)], stroke);
+    }
 }
 
 impl Mfd {
@@ -45,6 +91,7 @@ impl Mfd {
             ToTablet::Page { page, bezel, tiles } => {
                 (self.page, self.bezel, self.tiles) = (Some(page), bezel, tiles);
                 self.pictures.clear();
+                self.flash.clear();
             }
             ToTablet::Picture { page, slot, png } if Some(page) == self.page => {
                 if let Ok(img) = image::load_from_memory(&png) {
@@ -53,6 +100,10 @@ impl Mfd {
                     let colour = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
                     self.pictures.insert(slot, ctx.load_texture(format!("key{}", slot.0), colour, egui::TextureOptions::LINEAR));
                 }
+            }
+            ToTablet::Pressed { page, slot, how } if Some(page) == self.page => {
+                self.flash.insert(slot, (how, Instant::now()));
+                ctx.request_repaint_after(FLASH);
             }
             ToTablet::Vitals(v) => self.vitals = v,
             ToTablet::Status { game, auto } => (self.game, self.auto) = (game, auto),
@@ -106,32 +157,61 @@ impl Mfd {
             let _ = cmd.send(Cmd::Holding);
             ctx.request_repaint();
         }
+        self.flash.retain(|_, (_, at)| at.elapsed() < FLASH);
 
         let mut leave = false;
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(super::BG)).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG)).show(ctx, |ui| {
             let p = ui.painter();
-            for (slot, r) in &buttons {
-                let held = self.page.is_some_and(|page| self.touches.holds((page, *slot)));
-                p.rect_filled(*r, 6.0, PANEL);
-                if let Some(t) = self.pictures.get(slot) {
-                    let tint = if self.online { Color32::WHITE } else { Color32::from_gray(90) };
-                    p.image(t.id(), r.shrink(3.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
-                }
-                p.rect_stroke(*r, 6.0, Stroke::new(if held { 4.0_f32 } else { 1.0 }, if held { INFO } else { LINE }), StrokeKind::Inside);
+            // a faint grid, like the glass of an MFD
+            let grid = Stroke::new(1.0_f32, Color32::from_rgb(0x08, 0x12, 0x1a));
+            let mut x = screen.left();
+            while x < screen.right() {
+                p.line_segment([pos2(x, screen.top()), pos2(x, body.bottom())], grid);
+                x += 48.0;
+            }
+            let mut y = screen.top();
+            while y < body.bottom() {
+                p.line_segment([pos2(screen.left(), y), pos2(screen.right(), y)], grid);
+                y += 48.0;
             }
 
-            let middle = centre_rect(body).shrink(8.0);
-            p.rect_filled(middle, 8.0, PANEL);
-            p.rect_stroke(middle, 8.0, Stroke::new(2.0_f32, LINE), StrokeKind::Inside);
-            self.centre(p, middle.shrink(12.0));
+            let middle = centre_rect(body, self.bezel.len()).shrink(6.0);
+            for (slot, r) in &buttons {
+                let held = self.page.is_some_and(|page| self.touches.holds((page, *slot)));
+                let said = self.flash.get(slot).map(|(how, _)| flash_style(*how));
+                // the line from the button to the screen, as on a real MFD
+                let (from, to) = if r.center().x < middle.center().x { (r.right(), middle.left()) } else { (middle.right(), r.left()) };
+                p.line_segment([pos2(from, r.center().y), pos2(to, r.center().y)], Stroke::new(1.5_f32, if held { INFO } else { LINE }));
+                let edge = match (&said, held) {
+                    (Some((c, _)), _) => *c,
+                    (None, true) => INFO,
+                    _ => LINE,
+                };
+                let fill = if held { Color32::from_rgb(0x0c, 0x30, 0x42) } else { PANEL };
+                panel(p, *r, 10.0, fill, Stroke::new(if held || said.is_some() { 3.0_f32 } else { 1.5_f32 }, edge));
+                if let Some(t) = self.pictures.get(slot) {
+                    let tint = if self.online { Color32::WHITE } else { Color32::from_gray(90) };
+                    p.image(t.id(), r.shrink(5.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+                }
+                if let Some((c, word)) = said {
+                    // over the bottom of the picture, wide enough to read and short enough not to hide it
+                    let band = Rect::from_min_max(pos2(r.left(), r.bottom() - 22.0), r.max);
+                    p.rect_filled(band, 0.0, Color32::from_rgba_unmultiplied(4, 8, 13, 235));
+                    p.text(band.center(), Align2::CENTER_CENTER, word, FontId::monospace(11.0), c);
+                }
+            }
+
+            panel(p, middle, 22.0, Color32::from_rgb(0x06, 0x0d, 0x14), Stroke::new(1.5_f32, LINE));
+            brackets(p, middle.shrink(5.0), 16.0, Stroke::new(2.0_f32, INFO));
+            self.centre(p, middle.shrink(18.0));
 
             let tabs = Rect::from_min_max(pos2(screen.left(), body.bottom()), screen.max);
             let width = tabs.width() / (PageId::ALL.len() + 2) as f32;
             let tab = |ui: &mut egui::Ui, i: usize, label: &str, on: bool| {
-                let r = Rect::from_min_size(pos2(tabs.left() + i as f32 * width, tabs.top()), vec2(width, tabs.height())).shrink(3.0);
+                let r = Rect::from_min_size(pos2(tabs.left() + i as f32 * width, tabs.top()), vec2(width, tabs.height())).shrink2(vec2(3.0, 5.0));
                 let hit = ui.interact(r, ui.id().with(("tab", i)), Sense::click());
-                ui.painter().rect_filled(r, 4.0, if on { INFO } else { PANEL });
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(14.0), if on { super::BG } else { TEXT });
+                panel(ui.painter(), r, 8.0, if on { INFO } else { PANEL }, Stroke::new(1.5_f32, if on { INFO } else { LINE }));
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::monospace(14.0), if on { BG } else { TEXT });
                 hit.clicked()
             };
             for (i, page) in PageId::ALL.into_iter().enumerate() {
@@ -148,68 +228,83 @@ impl Mfd {
     }
 
     fn centre(&self, p: &egui::Painter, area: Rect) {
+        // the header: the PC on the left, the page in the middle, how it stands on the right
         let banner = match (self.online, self.game) {
-            (false, _) => Some(("NO PC: trying again", BAD)),
+            (false, _) => Some(("NO PC: TRYING AGAIN", BAD)),
             (true, false) => Some(("WAITING FOR GAME", WARN)),
             _ => None,
         };
-        let (text, colour) = banner.map_or((self.pc.as_str(), DIM), |(t, c)| (t, c));
-        p.text(area.center_top(), Align2::CENTER_TOP, text, FontId::proportional(18.0), colour);
+        p.text(area.left_top(), Align2::LEFT_TOP, self.pc.to_uppercase(), FontId::monospace(13.0), DIM);
+        if let Some(page) = self.page {
+            p.text(area.center_top() - vec2(0.0, 4.0), Align2::CENTER_TOP, page.label(), FontId::proportional(26.0), INFO);
+        }
+        let (state, colour) = banner.unwrap_or(("GAME LINKED", OK));
+        p.text(area.right_top(), Align2::RIGHT_TOP, state, FontId::monospace(13.0), colour);
+        p.line_segment([pos2(area.left(), area.top() + 30.0), pos2(area.right(), area.top() + 30.0)], Stroke::new(1.0_f32, LINE));
 
-        // information keys along the bottom, the ship above them
+        // information keys along the bottom, the ship and its readouts above them
         let n = self.tiles.len().max(1) as f32;
-        let side = (area.width() / n.max(4.0)).min(area.height() * 0.36);
+        let side = (area.width() / n.max(4.0)).min(area.height() * 0.30);
         let start = area.center().x - side * self.tiles.len() as f32 / 2.0;
         for (i, slot) in self.tiles.iter().enumerate() {
             let r = Rect::from_min_size(pos2(start + i as f32 * side, area.bottom() - side), vec2(side, side)).shrink(4.0);
+            panel(p, r, 8.0, PANEL, Stroke::new(1.0_f32, LINE));
             if let Some(t) = self.pictures.get(slot) {
-                p.image(t.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                p.image(t.id(), r.shrink(2.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
         }
         if let Some(v) = self.vitals {
-            ship(p, Rect::from_min_max(pos2(area.left(), area.top() + 32.0), pos2(area.right(), area.bottom() - side - 8.0)), &v);
+            ship(p, Rect::from_min_max(pos2(area.left(), area.top() + 38.0), pos2(area.right(), area.bottom() - side - 8.0)), &v);
         }
     }
+}
+
+/// Speed, altitude and g, in the units a pilot reads them in.
+fn readouts(v: &Vitals) -> [(&'static str, String); 3] {
+    let speed = v.speed.map_or("—".into(), |s| if s >= 100_000.0 { format!("{:.0} km/s", s / 1000.0) } else { format!("{s:.0} m/s") });
+    let altitude = v.altitude.map_or("—".into(), |a| if a >= 1000.0 { format!("{:.1} km", a / 1000.0) } else { format!("{a:.0} m") });
+    let g = v.g.map_or("—".into(), |g| format!("{g:.1} G"));
+    [("SPEED", speed), ("ALTITUDE", altitude), ("G-FORCE", g)]
 }
 
 fn level_colour(x: f32) -> Color32 {
     match x {
         x if x <= 0.15 => BAD,
         x if x <= 0.4 => WARN,
-        _ => OK,
+        _ => INFO,
     }
 }
 
-/// Speed, altitude and g, in the units a pilot reads them in.
-fn readouts(v: &Vitals) -> String {
-    let speed = v.speed.map_or("—".into(), |s| if s >= 100_000.0 { format!("{:.0} km/s", s / 1000.0) } else { format!("{s:.0} m/s") });
-    let altitude = v.altitude.map_or("—".into(), |a| if a >= 1000.0 { format!("{:.1} km", a / 1000.0) } else { format!("{a:.0} m") });
-    let g = v.g.map_or("—".into(), |g| format!("{g:.1}"));
-    format!("SPD {speed}    ALT {altitude}    G {g}")
-}
-
-/// Shields drawn as seen in game (front at the top), with hull and fuel bars beside them.
+/// Readouts across the top, shields drawn as seen in game (front at the top), hull and fuel bars
+/// beside them.
 fn ship(p: &egui::Painter, area: Rect, v: &Vitals) {
-    let font = FontId::monospace(16.0);
-    p.text(pos2(area.center().x, area.bottom() - 6.0), Align2::CENTER_BOTTOM, readouts(v), font.clone(), TEXT);
-    let area = Rect::from_min_max(area.min, pos2(area.max.x, area.bottom() - 28.0));
+    let small = FontId::monospace(13.0);
+    let cells = readouts(v);
+    let cell = area.width() / 3.0;
+    for (i, (label, value)) in cells.into_iter().enumerate() {
+        let c = pos2(area.left() + cell * (i as f32 + 0.5), area.top());
+        p.text(c, Align2::CENTER_TOP, label, small.clone(), DIM);
+        p.text(c + vec2(0.0, 16.0), Align2::CENTER_TOP, value, FontId::proportional(30.0), TEXT);
+    }
+    let area = Rect::from_min_max(pos2(area.left(), area.top() + 62.0), area.max);
+
     let ring = Rect::from_min_max(area.min, pos2(area.center().x, area.bottom()));
     let c = ring.center();
     let r = (ring.width().min(ring.height()) / 2.0 - 24.0).max(20.0);
-    p.text(c, Align2::CENTER_CENTER, "SHIELDS", font.clone(), DIM);
+    p.text(c, Align2::CENTER_CENTER, "SHIELDS", small.clone(), DIM);
     // front, back, left, right: where they sit and which way the bar lies
     for (i, at, flat) in [(0, vec2(0.0, -r), true), (1, vec2(0.0, r), true), (2, vec2(-r, 0.0), false), (3, vec2(r, 0.0), false)] {
         let Some(x) = v.shields[i] else { continue };
-        let size = if flat { vec2(r, 10.0) } else { vec2(10.0, r) };
+        let size = if flat { vec2(r, 12.0) } else { vec2(12.0, r) };
         let bar = Rect::from_center_size(c + at, size);
-        p.rect_filled(bar, 3.0, level_colour(x).gamma_multiply(0.25 + 0.75 * x));
+        p.rect_filled(bar, 0.0, level_colour(x).gamma_multiply(0.25 + 0.75 * x));
         let off = at * 0.62;
-        p.text(c + off, Align2::CENTER_CENTER, format!("{:.0}", x * 100.0), font.clone(), TEXT);
+        p.text(c + off, Align2::CENTER_CENTER, format!("{:.0}", x * 100.0), FontId::monospace(16.0), TEXT);
     }
     for (i, label) in [(4, "TOP"), (5, "BOTTOM")] {
         if let Some(x) = v.shields[i] {
             let y = if i == 4 { ring.top() } else { ring.bottom() - 16.0 };
-            p.text(pos2(ring.left(), y), Align2::LEFT_TOP, format!("{label} {:.0}", x * 100.0), font.clone(), level_colour(x));
+            p.text(pos2(ring.left(), y), Align2::LEFT_TOP, format!("{label} {:.0}", x * 100.0), small.clone(), level_colour(x));
         }
     }
 
@@ -218,11 +313,11 @@ fn ship(p: &egui::Painter, area: Rect, v: &Vitals) {
     for (i, (label, value)) in [("HULL", v.hull), ("H2", v.hydrogen), ("QT", v.quantum)].into_iter().enumerate() {
         let top = bars.center().y - 1.5 * height + i as f32 * height;
         let text = value.map_or(format!("{label}  —"), |x| format!("{label}  {:.0}%", x * 100.0));
-        p.text(pos2(bars.left(), top), Align2::LEFT_TOP, text, font.clone(), TEXT);
+        p.text(pos2(bars.left(), top), Align2::LEFT_TOP, text, FontId::monospace(16.0), TEXT);
         let track = Rect::from_min_size(pos2(bars.left(), top + 20.0), vec2(bars.width(), (height - 30.0).max(6.0)));
-        p.rect_filled(track, 3.0, LINE);
+        p.rect_filled(track, 0.0, LINE);
         if let Some(x) = value {
-            p.rect_filled(Rect::from_min_size(track.min, vec2(track.width() * x, track.height())), 3.0, level_colour(x));
+            p.rect_filled(Rect::from_min_size(track.min, vec2(track.width() * x, track.height())), 0.0, level_colour(x));
         }
     }
 }
@@ -237,9 +332,28 @@ mod tests {
 
     #[test]
     fn readouts_use_the_units_a_pilot_expects() {
-        assert_eq!(readouts(&v(Some(213.0), Some(1200.0), Some(2.3))), "SPD 213 m/s    ALT 1.2 km    G 2.3");
-        assert_eq!(readouts(&v(Some(0.0), Some(80.0), None)), "SPD 0 m/s    ALT 80 m    G —");
-        assert_eq!(readouts(&v(Some(3.0e7), None, None)), "SPD 30000 km/s    ALT —    G —");
-        assert_eq!(readouts(&v(None, None, None)), "SPD —    ALT —    G —");
+        let show = |v: Vitals| readouts(&v).map(|(_, s)| s);
+        assert_eq!(show(v(Some(213.0), Some(1200.0), Some(2.3))), ["213 m/s", "1.2 km", "2.3 G"]);
+        assert_eq!(show(v(Some(0.0), Some(80.0), None)), ["0 m/s", "80 m", "—"]);
+        assert_eq!(show(v(Some(3.0e7), None, None)), ["30000 km/s", "—", "—"]);
+        assert_eq!(show(v(None, None, None)), ["—", "—", "—"]);
+    }
+
+    #[test]
+    fn a_press_that_did_nothing_says_why_in_words_not_colour_alone() {
+        for how in [Pressed::Game, Pressed::Key, Pressed::NoKey, Pressed::Refused(7), Pressed::Refused(3), Pressed::Refused(200), Pressed::Skipped] {
+            let (_, word) = flash_style(how);
+            assert!(word.len() > 3, "{how:?}");
+        }
+        assert_eq!(flash_style(Pressed::Refused(7)).1, "GAME: FILTERED");
+        assert_eq!(flash_style(Pressed::Refused(3)).1, "GAME: OPEN THE MAP");
+        assert_eq!(flash_style(Pressed::NoKey).1, "NO KEY BOUND");
+        assert_ne!(flash_style(Pressed::NoKey).0, flash_style(Pressed::Key).0);
+    }
+
+    #[test]
+    fn the_cut_corner_stays_inside_its_box() {
+        let r = Rect::from_min_size(pos2(10.0, 20.0), vec2(100.0, 80.0));
+        assert!(chamfer(r, 10.0).iter().all(|p| r.contains(*p)));
     }
 }

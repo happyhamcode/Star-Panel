@@ -22,8 +22,10 @@ const ANSWER: Duration = Duration::from_millis(500);
 pub enum Outcome {
     /// the game did it: press nothing
     Sent,
-    /// not done: press the key
+    /// not done (not offered, off, or no answer): press the key
     Unavailable,
+    /// the game answered no, with its status: press the key
+    Refused(i32),
 }
 
 pub trait Tap: Send + Sync {
@@ -45,7 +47,7 @@ fn usable(list: &[Listed], name: &str) -> bool {
 }
 
 fn outcome(status: i32) -> Outcome {
-    if status == TriggerGameActionStatus::Ok as i32 { Outcome::Sent } else { Outcome::Unavailable }
+    if status == TriggerGameActionStatus::Ok as i32 { Outcome::Sent } else { Outcome::Refused(status) }
 }
 
 /// What to ask, when it was asked, and where to answer.
@@ -171,9 +173,9 @@ mod tests {
         use TriggerGameActionStatus as S;
         assert_eq!(outcome(S::Ok as i32), Outcome::Sent);
         for s in [S::Unspecified, S::UnknownAction, S::MapInactive, S::RateLimited, S::Failed, S::HoldNotAllowed, S::Filtered] {
-            assert_eq!(outcome(s as i32), Outcome::Unavailable, "{s:?}");
+            assert_eq!(outcome(s as i32), Outcome::Refused(s as i32), "{s:?}");
         }
-        assert_eq!(outcome(99), Outcome::Unavailable);
+        assert_eq!(outcome(99), Outcome::Refused(99));
     }
 
     #[test]

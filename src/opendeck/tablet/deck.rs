@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 use std::time::Instant;
 
+use mfd_proto::Pressed;
 use mfd_proto::{PageId, Slot, ToTablet, Vitals};
 #[cfg(test)]
 use serde_json::json;
@@ -20,6 +21,10 @@ use std::sync::Arc;
 pub(super) fn input(keyboard: Option<Box<dyn KeySink>>, bindings: Bindings) -> Input {
     Input { keyboard, bindings, held: HashMap::new(), taps: Default::default(), tap_down: None, tap_next: None, hold_until: HashMap::new(), powered: None, voice: Default::default(), voice_state: Value::Null }
 }
+
+/// The look of the tablet's key pictures, whatever the PC's own deck is set to: the glass HUD, which
+/// sits closest to the game's own screens.
+const TABLET_STYLE: &str = "hud";
 
 /// The tablet's own page: thirteen buttons and two readouts. Nothing here ends a flight (no eject,
 /// emergency exit or self-destruct), and every button is a single press.
@@ -69,6 +74,8 @@ pub(super) struct VirtualDeck {
     sent_keys: HashMap<Slot, u64>,
     sent_vitals: Option<Option<Vitals>>,
     sent_status: Option<(bool, bool)>,
+    /// what became of the presses since the last tick, to tell the tablet
+    pressed: Vec<ToTablet>,
 }
 
 impl VirtualDeck {
@@ -88,6 +95,7 @@ impl VirtualDeck {
             sent_keys: HashMap::new(),
             sent_vitals: None,
             sent_status: None,
+            pressed: Vec::new(),
         }
     }
 
@@ -138,25 +146,40 @@ impl VirtualDeck {
         };
         // as the deck's Flight ready key: ship power is one key, so only press it on a dark ship
         if action == "ship" && which == "flightready" && ready_press(self.input.powered) != Ready::Press {
+            self.said(page, slot, game_action, Pressed::Skipped);
             return;
         }
         // the game's own call first: it needs no binding and nothing is held, so nothing is pressed
-        let sent = self.tap.as_ref().is_some_and(|t| t.tap(game_action) == Outcome::Sent);
-        if sent {
+        let asked = self.tap.as_ref().map(|t| t.tap(game_action));
+        if asked == Some(Outcome::Sent) {
+            self.said(page, slot, game_action, Pressed::Game);
             if let Some(line) = press_line(game_action) {
                 crate::alerts::reload_voice_settings();
                 crate::alerts::say(line);
             }
             return;
         }
-        if let Some(codes) = self.input.bindings.combo(game_action) {
-            if self.input.down(&ctx(page, slot), codes) {
-                if let Some(line) = press_line(game_action) {
-                    crate::alerts::reload_voice_settings();
-                    crate::alerts::say(line);
-                }
+        let Some(codes) = self.input.bindings.combo(game_action) else {
+            let how = match asked {
+                Some(Outcome::Refused(c)) => Pressed::Refused(c.clamp(0, 255) as u8),
+                _ => Pressed::NoKey,
+            };
+            self.said(page, slot, game_action, how);
+            return;
+        };
+        if self.input.down(&ctx(page, slot), codes) {
+            self.said(page, slot, game_action, Pressed::Key);
+            if let Some(line) = press_line(game_action) {
+                crate::alerts::reload_voice_settings();
+                crate::alerts::say(line);
             }
         }
+    }
+
+    /// Tell the tablet (and the console) what a press came to.
+    fn said(&mut self, page: PageId, slot: Slot, game_action: &str, how: Pressed) {
+        eprintln!("star-panel: tablet {game_action}: {how:?}");
+        self.pressed.push(ToTablet::Pressed { page, slot, how });
     }
 
     pub(super) fn key_up(&mut self, page: PageId, slot: Slot) {
@@ -181,7 +204,7 @@ impl VirtualDeck {
             self.show(page);
         }
 
-        let mut out = Vec::new();
+        let mut out = std::mem::take(&mut self.pressed);
         let (bezel, tiles) = split(self.page);
         if self.sent_page != Some(self.page) {
             self.sent_page = Some(self.page);
@@ -191,7 +214,7 @@ impl VirtualDeck {
 
         let flash_on = (now.saturating_duration_since(self.start).as_millis() / 500).is_multiple_of(2);
         let state = State { live, snap, flash_on, ins: &self.insights, sess: &self.session };
-        self.icons.style = crate::deckstyle::current();
+        self.icons.style = TABLET_STYLE.into();
         for (i, (action, which)) in keys_of(self.page).into_iter().enumerate() {
             let slot = Slot(i as u8);
             let img = match action.as_str() {
@@ -330,6 +353,43 @@ mod tests {
         d.key_up(PageId::Flight, GEAR);
         assert_eq!(*tap.1.lock().unwrap(), ["v_toggle_landing_system"]);
         assert!(log.lock().unwrap().is_empty(), "{:?}", log.lock().unwrap());
+    }
+
+    /// What the PC told the tablet about the last press.
+    fn pressed(d: &mut VirtualDeck) -> Vec<Pressed> {
+        d.tick(&crate::telemetry::sample_50(false), &snap(), Instant::now()).into_iter().filter_map(|m| if let ToTablet::Pressed { how, .. } = m { Some(how) } else { None }).collect()
+    }
+
+    #[test]
+    fn the_tablet_always_draws_in_the_glass_hud_style() {
+        assert!(crate::deckstyle::valid(TABLET_STYLE));
+    }
+
+    #[test]
+    fn every_press_tells_the_tablet_what_happened() {
+        let (mut d, _, _) = deck_with(Outcome::Sent);
+        d.select(PageId::Flight);
+        d.key_down(PageId::Flight, GEAR);
+        assert_eq!(pressed(&mut d), [Pressed::Game]);
+        assert_eq!(pressed(&mut d), [], "said once");
+
+        let (mut d, _, _) = deck_with(Outcome::Unavailable);
+        d.select(PageId::Flight);
+        d.key_down(PageId::Flight, GEAR);
+        assert_eq!(pressed(&mut d), [Pressed::Key]);
+
+        // the game says no and no key is bound for it: the tablet is told why nothing happened
+        let (mut d, _, _) = deck_with(Outcome::Refused(7));
+        d.input.bindings.unbind("v_toggle_landing_system");
+        d.select(PageId::Flight);
+        d.key_down(PageId::Flight, GEAR);
+        assert_eq!(pressed(&mut d), [Pressed::Refused(7)]);
+
+        let (mut d, _, _) = deck_with(Outcome::Unavailable);
+        d.input.bindings.unbind("v_toggle_landing_system");
+        d.select(PageId::Flight);
+        d.key_down(PageId::Flight, GEAR);
+        assert_eq!(pressed(&mut d), [Pressed::NoKey]);
     }
 
     #[test]
