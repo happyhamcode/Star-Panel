@@ -82,26 +82,31 @@ LINES = {
     # system
     "telemetry_connected": "Telemetry connected.",
 }
+def urgent(text):
+    """Betty shouts it: exclamation marks make the voice push the words."""
+    return text.replace(". ", "! ").rstrip(".") + "!"
+
+
 SAMPLES = ["missile_lock", "radar_500", "radar_100", "altitude", "check_altitude", "oxygen_critical", "entering_armistice", "rear_shields_down"]
 
 
-def intercom(x, rate):
+def intercom(x, rate, drive=1.3, peak=0.4, low=250, high=5000):
     """Ship intercom: 250 Hz - 5 kHz band, gentle compression, peak at 40% of full scale
     (-8 dBFS: the earlier -2 dBFS with stronger compression came through distorted)."""
     x = x.astype(np.float64) / 32768.0
     n = len(x)
     spec = np.fft.rfft(x, n * 2)
     f = np.fft.rfftfreq(n * 2, 1.0 / rate)
-    band = (1 / np.sqrt(1 + (250 / np.maximum(f, 1)) ** 4)) * (1 / np.sqrt(1 + (f / 5000) ** 4))
+    band = (1 / np.sqrt(1 + (low / np.maximum(f, 1)) ** 4)) * (1 / np.sqrt(1 + (f / high) ** 4))
     presence = 1 + 0.35 * np.exp(-((f - 2500) / 900) ** 2)   # a little radio "bite"
     y = np.fft.irfft(spec * band * presence)[:n]
-    y = np.tanh(y * 1.3) / np.tanh(1.3)                      # gentle compression (less saturation)
+    y = np.tanh(y * drive) / np.tanh(drive)                      # gentle compression (less saturation)
     # trim leading and trailing silence, keep 30 ms
     a = np.where(np.abs(y) > 0.02)[0]
     if len(a):
         pad = int(0.03 * rate)
         y = y[max(0, a[0] - pad): a[-1] + pad]
-    y = y / max(1e-6, np.max(np.abs(y))) * 10 ** (-2 / 20) * 0.4   # 60% quieter than before
+    y = y / max(1e-6, np.max(np.abs(y))) * 10 ** (-2 / 20) * peak
     fade = int(0.006 * rate)
     if len(y) > 2 * fade:
         ramp = np.linspace(0, 1, fade)
@@ -110,7 +115,13 @@ def intercom(x, rate):
     return (y * 32767).astype(np.int16)
 
 
-def speak(voice, text, cfg):
+def faster_higher(pcm, factor):
+    """Play it back `factor` times faster and so that much higher: a woman in a hurry."""
+    n = int(len(pcm) / factor)
+    return np.interp(np.linspace(0, len(pcm) - 1, n), np.arange(len(pcm)), pcm.astype(np.float64)).astype(np.int16)
+
+
+def speak(voice, text, cfg, style=None):
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
         voice.synthesize_wav(text, w, syn_config=cfg)
@@ -118,7 +129,10 @@ def speak(voice, text, cfg):
     with wave.open(buf, "rb") as r:
         rate = r.getframerate()
         pcm = np.frombuffer(r.readframes(r.getnframes()), dtype=np.int16)
-    return intercom(pcm, rate), rate
+    style = style or {}
+    if style.get('lift'):
+        pcm = faster_higher(pcm, style['lift'])
+    return intercom(pcm, rate, **{k: v for k, v in style.items() if k != 'lift'}), rate
 
 
 def write(path, pcm, rate):
@@ -134,11 +148,15 @@ def main():
     betty, gpws = PiperVoice.load(args[0]), PiperVoice.load(args[1])
     out = args[2] if len(args) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "voice")
     # Betty: brisk and flat (little variation in pitch or timing); GPWS: even and unhurried
-    cfgs = {"betty": SynthesisConfig(length_scale=0.82, noise_scale=0.25, noise_w_scale=0.2),
+    # (the first try, flat and steady, came out computery: more variation, quicker, higher, louder)
+    cfgs = {"betty": SynthesisConfig(length_scale=0.78, noise_scale=0.85, noise_w_scale=0.9),
             "gpws": SynthesisConfig(length_scale=0.98, noise_scale=0.3, noise_w_scale=0.3)}
+    styles = {"betty": {"lift": 1.10, "drive": 2.4, "peak": 0.75, "low": 180, "high": 7000}, "gpws": {}}
     def say(key):
         g = key in GPWS_KEYS
-        return speak(gpws if g else betty, LINES[key], cfgs["gpws" if g else "betty"])
+        who = "gpws" if g else "betty"
+        text = LINES[key] if g else urgent(LINES[key])
+        return speak(gpws if g else betty, text, cfgs[who], styles[who])
     if "--samples" in sys.argv:
         parts, rate = [], None
         for key in SAMPLES:
