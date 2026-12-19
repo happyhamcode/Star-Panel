@@ -401,18 +401,48 @@ fn next_line(q: &mut Waiting, now: std::time::Instant) -> Option<&'static str> {
     q.remove(i).map(|(k, _)| k)
 }
 
-/// A WAV this program can scale and play as is: RIFF/WAVE, plain PCM, 16 bits, data right after a
-/// 44-byte header (what `scaled` assumes).
-fn plain_pcm(wav: &[u8]) -> bool {
-    wav.len() > 44 && &wav[..4] == b"RIFF" && &wav[8..16] == b"WAVEfmt " && wav[20] == 1 && wav[34] == 16 && &wav[36..40] == b"data"
+/// A WAV rebuilt as plain 16-bit PCM with a 44-byte header (what `scaled` assumes): the chunks are
+/// walked, so extra ones (`fact`, `LIST`) in front of or after the samples are fine and dropped.
+/// `None` for anything that is not 16-bit PCM.
+fn plain_pcm(wav: &[u8]) -> Option<Vec<u8>> {
+    if wav.len() < 12 || &wav[..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
+        return None;
+    }
+    let (mut fmt, mut data) = (None, None);
+    let mut at = 12;
+    while at + 8 <= wav.len() && data.is_none() {
+        let size = u32::from_le_bytes(wav[at + 4..at + 8].try_into().ok()?) as usize;
+        let body = &wav[at + 8..wav.len().min(at + 8 + size)];
+        match &wav[at..at + 4] {
+            b"fmt " => fmt = Some(body),
+            b"data" => data = Some(body),
+            _ => {}
+        }
+        at += 8 + size + (size & 1);
+    }
+    let (fmt, data) = (fmt?, data?);
+    if fmt.len() < 16 || fmt[..2] != [1, 0] || fmt[14..16] != [16, 0] {
+        return None;
+    }
+    let data = &data[..data.len() & !1];
+    let mut out = Vec::with_capacity(44 + data.len());
+    out.extend(b"RIFF");
+    out.extend((36 + data.len() as u32).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16u32.to_le_bytes());
+    out.extend(&fmt[..16]);
+    out.extend(b"data");
+    out.extend((data.len() as u32).to_le_bytes());
+    out.extend(data);
+    Some(out)
 }
 
 /// The player's own recording of a line: a file `<config>/voice/<key>.wav` replaces the built-in one,
 /// so any voice pack you have can be dropped in (none is shipped: the well-known warning voices are
-/// commercial recordings). A file that isn't plain 16-bit PCM is ignored.
+/// commercial recordings). A file that isn't 16-bit PCM is ignored.
 fn own_clip(key: &str) -> Option<Vec<u8>> {
     let wav = std::fs::read(crate::dirs::config().join("voice").join(format!("{key}.wav"))).ok()?;
-    plain_pcm(&wav).then_some(wav)
+    plain_pcm(&wav)
 }
 
 /// Speaks the waiting lines, one at a time.
@@ -466,17 +496,44 @@ pub fn say(key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_clip_of_your_own_is_taken_only_if_it_is_plain_16_bit_pcm() {
+    fn a_clip_of_your_own_is_taken_only_if_it_is_16_bit_pcm() {
         let good = super::VOICE[0].1.to_vec();
-        assert!(super::plain_pcm(&good));
-        assert!(!super::plain_pcm(&good[..30]), "too short");
+        assert_eq!(super::plain_pcm(&good).as_deref(), Some(&good[..]), "ours is already plain");
+        assert!(super::plain_pcm(&good[..30]).is_none(), "too short");
         let mut float = good.clone();
         float[20] = 3; // IEEE float, not PCM
-        assert!(!super::plain_pcm(&float));
+        assert!(super::plain_pcm(&float).is_none());
         let mut eight = good.clone();
         eight[34] = 8;
-        assert!(!super::plain_pcm(&eight));
-        assert!(!super::plain_pcm(&[b'x'; 100]));
+        assert!(super::plain_pcm(&eight).is_none());
+        assert!(super::plain_pcm(&[b'x'; 100]).is_none());
+    }
+
+    #[test]
+    fn a_clip_with_extra_chunks_is_rebuilt_with_the_44_byte_header() {
+        // what sim packs ship: fmt, then a `fact` chunk, then the data (and a trailing `LIST`)
+        let samples: Vec<u8> = (0..400u16).flat_map(|i| i.to_le_bytes()).collect();
+        let mut w = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+        w.extend(16u32.to_le_bytes());
+        w.extend([1, 0, 2, 0]); // PCM, stereo
+        w.extend(44100u32.to_le_bytes());
+        w.extend((44100u32 * 4).to_le_bytes());
+        w.extend([4, 0, 16, 0]);
+        w.extend(b"fact\x04\0\0\0\x90\x01\0\0");
+        w.extend(b"data");
+        w.extend((samples.len() as u32).to_le_bytes());
+        w.extend(&samples);
+        w.extend(b"LIST\x04\0\0\0abcd");
+        let out = super::plain_pcm(&w).expect("taken");
+        assert_eq!(&out[36..40], b"data");
+        assert_eq!(out.len(), 44 + samples.len(), "the trailing chunk is dropped");
+        assert_eq!(&out[44..], &samples[..]);
+        assert_eq!(&out[22..24], &[2, 0], "still stereo");
+        assert_eq!(u32::from_le_bytes(out[40..44].try_into().unwrap()) as usize, samples.len());
+        assert_eq!(u32::from_le_bytes(out[4..8].try_into().unwrap()) as usize, out.len() - 8);
+        // a data chunk that claims more than the file holds is cut to what is there
+        let cut = &w[..w.len() - 12 - 100];
+        assert_eq!(super::plain_pcm(cut).expect("taken").len(), 44 + samples.len() - 100);
     }
 
     #[test]
