@@ -401,6 +401,20 @@ fn next_line(q: &mut Waiting, now: std::time::Instant) -> Option<&'static str> {
     q.remove(i).map(|(k, _)| k)
 }
 
+/// A WAV this program can scale and play as is: RIFF/WAVE, plain PCM, 16 bits, data right after a
+/// 44-byte header (what `scaled` assumes).
+fn plain_pcm(wav: &[u8]) -> bool {
+    wav.len() > 44 && &wav[..4] == b"RIFF" && &wav[8..16] == b"WAVEfmt " && wav[20] == 1 && wav[34] == 16 && &wav[36..40] == b"data"
+}
+
+/// The player's own recording of a line: a file `<config>/voice/<key>.wav` replaces the built-in one,
+/// so any voice pack you have can be dropped in (none is shipped: the well-known warning voices are
+/// commercial recordings). A file that isn't plain 16-bit PCM is ignored.
+fn own_clip(key: &str) -> Option<Vec<u8>> {
+    let wav = std::fs::read(crate::dirs::config().join("voice").join(format!("{key}.wav"))).ok()?;
+    plain_pcm(&wav).then_some(wav)
+}
+
 /// Speaks the waiting lines, one at a time.
 fn speak() {
     // the plugin speaks too (its own program): each has its own file
@@ -415,8 +429,9 @@ fn speak() {
                 q = VOICE_WAKE.wait(q).unwrap();
             }
         };
-        if let Some((_, wav)) = VOICE.iter().find(|(k, _)| *k == key) {
-            if crate::dirs::save_cache(&file, scaled(wav, voice_settings().volume)).is_ok() {
+        let builtin = VOICE.iter().find(|(k, _)| *k == key).map(|(_, w)| w.to_vec());
+        if let Some(wav) = own_clip(key).or(builtin) {
+            if crate::dirs::save_cache(&file, scaled(&wav, voice_settings().volume)).is_ok() {
                 play_file(&file);
             }
         }
@@ -450,6 +465,20 @@ pub fn say(key: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_clip_of_your_own_is_taken_only_if_it_is_plain_16_bit_pcm() {
+        let good = super::VOICE[0].1.to_vec();
+        assert!(super::plain_pcm(&good));
+        assert!(!super::plain_pcm(&good[..30]), "too short");
+        let mut float = good.clone();
+        float[20] = 3; // IEEE float, not PCM
+        assert!(!super::plain_pcm(&float));
+        let mut eight = good.clone();
+        eight[34] = 8;
+        assert!(!super::plain_pcm(&eight));
+        assert!(!super::plain_pcm(&[b'x'; 100]));
+    }
+
     #[test]
     fn pressing_lines_first_and_no_old_news() {
         use std::time::{Duration, Instant};

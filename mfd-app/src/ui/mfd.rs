@@ -238,13 +238,14 @@ impl Mfd {
         if let Some(page) = self.page {
             p.text(area.center_top() - vec2(0.0, 4.0), Align2::CENTER_TOP, page.label(), FontId::proportional(26.0), INFO);
         }
-        let (state, colour) = banner.unwrap_or(("GAME LINKED", OK));
+        let nav = self.vitals.is_some_and(|v| v.nav);
+        let (state, colour) = banner.unwrap_or(if nav { ("NAV MODE", INFO) } else { ("GAME LINKED", OK) });
         p.text(area.right_top(), Align2::RIGHT_TOP, state, FontId::monospace(13.0), colour);
         p.line_segment([pos2(area.left(), area.top() + 30.0), pos2(area.right(), area.top() + 30.0)], Stroke::new(1.0_f32, LINE));
 
         // information keys along the bottom, the ship and its readouts above them
         let n = self.tiles.len().max(1) as f32;
-        let side = (area.width() / n.max(4.0)).min(area.height() * 0.30);
+        let side = (area.width() / n.max(4.0)).min(area.height() * if nav { 0.38 } else { 0.30 });
         let start = area.center().x - side * self.tiles.len() as f32 / 2.0;
         for (i, slot) in self.tiles.iter().enumerate() {
             let r = Rect::from_min_size(pos2(start + i as f32 * side, area.bottom() - side), vec2(side, side)).shrink(4.0);
@@ -327,6 +328,28 @@ fn gauge(p: &egui::Painter, c: Pos2, r: f32, label: &str, value: Option<f32>) {
     p.text(c + vec2(0.0, r + 14.0), Align2::CENTER_CENTER, label, FontId::monospace(13.0), DIM);
 }
 
+/// NAV mode: the quantum fuel is the big dial; the hull, the hydrogen and a line of shield levels
+/// are small. (The jump time and the station are the pictures along the bottom.)
+fn nav_view(p: &egui::Painter, area: Rect, v: &Vitals) {
+    let left = Rect::from_min_max(area.min, pos2(area.center().x, area.bottom() - 26.0));
+    let r = (left.width().min(left.height()) / 2.0 - 26.0).max(30.0);
+    gauge(p, pos2(left.center().x, left.center().y - 8.0), r, "QUANTUM FUEL", v.quantum);
+
+    let right = Rect::from_min_max(pos2(area.center().x + 16.0, area.top()), pos2(area.right(), area.bottom() - 26.0));
+    let text = v.hull.map_or("HULL  —".to_string(), |x| format!("HULL  {:.0}%", x * 100.0));
+    p.text(right.left_top(), Align2::LEFT_TOP, text, FontId::monospace(16.0), TEXT);
+    let track = Rect::from_min_size(pos2(right.left(), right.top() + 22.0), vec2(right.width(), 14.0));
+    p.rect_filled(track, 0.0, LINE);
+    if let Some(x) = v.hull {
+        p.rect_filled(Rect::from_min_size(track.min, vec2(track.width() * x, track.height())), 0.0, level_colour(x));
+    }
+    let dial = (right.width() / 4.0).min((right.height() - 60.0) / 2.0).max(18.0);
+    gauge(p, pos2(right.center().x, track.bottom() + 14.0 + dial), dial, "HYDROGEN", v.hydrogen);
+
+    let levels: Vec<String> = ["F", "B", "L", "R"].iter().zip(v.shields).map(|(n, x)| format!("{n} {}", x.map_or("—".to_string(), |x| format!("{:.0}", x * 100.0)))).collect();
+    p.text(pos2(area.center().x, area.bottom() - 6.0), Align2::CENTER_BOTTOM, format!("SHIELDS  {}", levels.join("   ")), FontId::monospace(14.0), DIM);
+}
+
 /// Readouts across the top; the shields as four curved arcs round the ship as on the game's own
 /// screen; the hull as a bar, and the fuels as gauges.
 fn ship(p: &egui::Painter, area: Rect, v: &Vitals) {
@@ -339,6 +362,10 @@ fn ship(p: &egui::Painter, area: Rect, v: &Vitals) {
         p.text(c + vec2(0.0, 16.0), Align2::CENTER_TOP, value, FontId::proportional(30.0), TEXT);
     }
     let area = Rect::from_min_max(pos2(area.left(), area.top() + 62.0), area.max);
+    if v.nav {
+        nav_view(p, area, v);
+        return;
+    }
 
     let ring = Rect::from_min_max(area.min, pos2(area.center().x, area.bottom()));
     let c = ring.center();
@@ -385,7 +412,7 @@ mod tests {
     use super::*;
 
     fn v(speed: Option<f32>, altitude: Option<f32>, g: Option<f32>) -> Vitals {
-        Vitals { shields: [None; 6], hull: None, hydrogen: None, quantum: None, speed, altitude, g }
+        Vitals { nav: false, shields: [None; 6], hull: None, hydrogen: None, quantum: None, speed, altitude, g }
     }
 
     #[test]

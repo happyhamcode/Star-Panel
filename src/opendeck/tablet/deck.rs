@@ -39,18 +39,30 @@ fn unbound(input: &mut Input, tap: Option<&dyn Tap>, game_action: &str) -> bool 
     input.bindings.keyboard(game_action).is_none() && !tap.is_some_and(|t| t.offers(game_action))
 }
 
-/// A page's keys as (action, which), by slot.
-fn keys_of(page: PageId) -> Vec<(String, String)> {
-    if page == PageId::Systems {
-        return SYSTEMS.iter().map(|(a, w)| resolve(a, w)).collect();
-    }
-    crate::deckbuild::page_keys(page.id()).into_iter().map(|(a, w)| resolve(a, w)).collect()
+/// The row of indicators along the bottom of every page: the ship's own warning lights, in place of
+/// the fuel tiles the pages used to end with (the fuels are gauges on the screen already).
+const INDICATORS: [(&str, &str); 4] = [("status", "prox"), ("status", "radr"), ("status", "hit"), ("status", "misl")];
+
+/// ...and in NAV mode what a pilot on a quantum run wants: the jump (time left, destination,
+/// distance), the quantum fuel, and where you are (the station).
+const NAV_INDICATORS: [(&str, &str); 3] = [("quantum", ""), ("status", "quantum"), ("location", "")];
+
+/// A page's keys as (action, which), by slot: its buttons, then the indicators for the mode.
+fn keys_of(page: PageId, nav: bool) -> Vec<(String, String)> {
+    let own: Vec<(String, String)> = if page == PageId::Systems {
+        SYSTEMS.iter().map(|(a, w)| resolve(a, w)).collect()
+    } else {
+        crate::deckbuild::page_keys(page.id()).into_iter().map(|(a, w)| resolve(a, w)).collect()
+    };
+    let buttons = own.into_iter().filter(|(a, _)| matches!(a.as_str(), "power" | "ship" | "foot"));
+    let tiles: &[(&str, &str)] = if nav { &NAV_INDICATORS } else { &INDICATORS };
+    buttons.chain(tiles.iter().map(|(a, w)| resolve(a, w))).collect()
 }
 
 /// The slots that are buttons (they press a key) and the ones that only show something.
-pub(super) fn split(page: PageId) -> (Vec<Slot>, Vec<Slot>) {
+pub(super) fn split(page: PageId, nav: bool) -> (Vec<Slot>, Vec<Slot>) {
     let (mut bezel, mut tiles) = (Vec::new(), Vec::new());
-    for (i, (action, _)) in keys_of(page).iter().enumerate() {
+    for (i, (action, _)) in keys_of(page, nav).iter().enumerate() {
         let side = if matches!(action.as_str(), "power" | "ship" | "foot") { &mut bezel } else { &mut tiles };
         side.push(Slot(i as u8));
     }
@@ -70,7 +82,9 @@ pub(super) struct VirtualDeck {
     page: PageId,
     start: Instant,
     // what the tablet has, so only changes are sent
-    sent_page: Option<PageId>,
+    sent_page: Option<(PageId, bool)>,
+    /// the ship is in NAV mode (read from the telemetry each tick)
+    nav: bool,
     sent_keys: HashMap<Slot, u64>,
     sent_vitals: Option<Option<Vitals>>,
     sent_status: Option<(bool, bool)>,
@@ -92,6 +106,7 @@ impl VirtualDeck {
             page: PageId::Startup,
             start: Instant::now(),
             sent_page: None,
+            nav: false,
             sent_keys: HashMap::new(),
             sent_vitals: None,
             sent_status: None,
@@ -138,7 +153,7 @@ impl VirtualDeck {
         if page != self.page {
             return; // pressed on a page that has gone: never press what took its place
         }
-        let Some((action, which)) = keys_of(page).into_iter().nth(slot.0 as usize) else { return };
+        let Some((action, which)) = keys_of(page, self.nav).into_iter().nth(slot.0 as usize) else { return };
         let game_action = match action.as_str() {
             "power" => power_key(&which).2,
             "ship" | "foot" => func(&action, &which).2,
@@ -204,10 +219,11 @@ impl VirtualDeck {
             self.show(page);
         }
 
+        self.nav = on_foot_free_nav(live);
         let mut out = std::mem::take(&mut self.pressed);
-        let (bezel, tiles) = split(self.page);
-        if self.sent_page != Some(self.page) {
-            self.sent_page = Some(self.page);
+        let (bezel, tiles) = split(self.page, self.nav);
+        if self.sent_page != Some((self.page, self.nav)) {
+            self.sent_page = Some((self.page, self.nav));
             self.sent_keys.clear();
             out.push(ToTablet::Page { page: self.page, bezel: bezel.clone(), tiles: tiles.clone() });
         }
@@ -215,7 +231,7 @@ impl VirtualDeck {
         let flash_on = (now.saturating_duration_since(self.start).as_millis() / 500).is_multiple_of(2);
         let state = State { live, snap, flash_on, ins: &self.insights, sess: &self.session };
         self.icons.style = TABLET_STYLE.into();
-        for (i, (action, which)) in keys_of(self.page).into_iter().enumerate() {
+        for (i, (action, which)) in keys_of(self.page, self.nav).into_iter().enumerate() {
             let slot = Slot(i as u8);
             let img = match action.as_str() {
                 "power" => {
@@ -259,6 +275,11 @@ fn png(img: &RgbaImage) -> Vec<u8> {
 }
 
 /// The ship's levels, while you're in one.
+/// The ship is in NAV master mode (false on foot or with no ship).
+fn on_foot_free_nav(live: &Value) -> bool {
+    live.pointer("/sections/vehicle/data/state/master_mode/mode").and_then(Value::as_i64) == Some(1)
+}
+
 fn vitals(st: &State) -> Option<Vitals> {
     if on_foot(st) {
         return None;
@@ -272,7 +293,8 @@ fn vitals(st: &State) -> Option<Vitals> {
     for (out, name) in shields.iter_mut().zip(crate::shields::NAMES) {
         *out = crate::shields::level(v, name).map(|x| x as f32);
     }
-    Some(Vitals { shields, hull: level("/health"), hydrogen: level("/flight/instruments/hydrogen_fuel"), quantum: level("/flight/instruments/quantum_fuel"), speed: ins("speed").map(|x| x.round() as f32), altitude, g: ins("g_meter/current").map(|x| ((x * 10.0).round() / 10.0) as f32) })
+    let nav = i(v, "/master_mode/mode") == 1;
+    Some(Vitals { nav, shields, hull: level("/health"), hydrogen: level("/flight/instruments/hydrogen_fuel"), quantum: level("/flight/instruments/quantum_fuel"), speed: ins("speed").map(|x| x.round() as f32), altitude, g: ins("g_meter/current").map(|x| ((x * 10.0).round() / 10.0) as f32) })
 }
 
 #[cfg(test)]
@@ -327,10 +349,10 @@ mod tests {
     #[test]
     fn every_page_splits_cleanly() {
         for page in PageId::ALL {
-            let (bezel, tiles) = split(page);
+            let (bezel, tiles) = split(page, false);
             assert!(!bezel.is_empty() && bezel.len() <= 13, "{page:?}: {} buttons", bezel.len());
             assert!(!tiles.is_empty(), "{page:?}");
-            assert_eq!(bezel.len() + tiles.len(), keys_of(page).len(), "{page:?}");
+            assert_eq!(bezel.len() + tiles.len(), keys_of(page, false).len(), "{page:?}");
         }
     }
 
@@ -358,6 +380,53 @@ mod tests {
     /// What the PC told the tablet about the last press.
     fn pressed(d: &mut VirtualDeck) -> Vec<Pressed> {
         d.tick(&crate::telemetry::sample_50(false), &snap(), Instant::now()).into_iter().filter_map(|m| if let ToTablet::Pressed { how, .. } = m { Some(how) } else { None }).collect()
+    }
+
+    fn nav_live(on: bool) -> Value {
+        let mut live = crate::telemetry::sample_50(false);
+        live["sections"]["vehicle"]["data"]["state"]["master_mode"] = json!({ "mode": if on { 1 } else { 2 }, "spooled": true });
+        live
+    }
+
+    fn tiles_of(page: PageId, nav: bool) -> Vec<(String, String)> {
+        let keys = keys_of(page, nav);
+        split(page, nav).1.iter().map(|s| keys[s.0 as usize].clone()).collect()
+    }
+
+    #[test]
+    fn the_bottom_row_is_prox_radar_hit_and_missile_and_never_the_fuels_again() {
+        let want: Vec<(String, String)> = ["prox", "radr", "hit", "misl"].iter().map(|w| ("warning".to_string(), w.to_string())).collect();
+        for page in PageId::ALL {
+            assert_eq!(tiles_of(page, false), want, "{page:?}");
+        }
+    }
+
+    #[test]
+    fn in_nav_mode_the_bottom_row_is_the_jump_the_quantum_fuel_and_where_you_are() {
+        let want: Vec<(String, String)> = [("quantum", ""), ("fuel", "quantum"), ("location", "")].iter().map(|(a, w)| (a.to_string(), w.to_string())).collect();
+        for page in PageId::ALL {
+            assert_eq!(tiles_of(page, true), want, "{page:?}");
+            // the buttons don't move: slot numbers in front of the indicators are the same in both modes
+            let buttons = split(page, true).0;
+            assert_eq!(buttons, split(page, false).0, "{page:?}");
+        }
+    }
+
+    #[test]
+    fn nav_mode_is_read_from_the_ships_master_mode() {
+        assert!(vitals_of(&nav_live(true)).nav);
+        assert!(!vitals_of(&nav_live(false)).nav);
+    }
+
+    #[test]
+    fn the_tablet_gets_a_new_page_when_nav_mode_comes_and_goes() {
+        let (mut d, _) = deck();
+        d.set_auto(false);
+        let tiles = |m: Vec<ToTablet>| m.into_iter().find_map(|m| if let ToTablet::Page { tiles, .. } = m { Some(tiles.len()) } else { None });
+        assert_eq!(tiles(d.tick(&nav_live(false), &snap(), Instant::now())), Some(4));
+        assert_eq!(tiles(d.tick(&nav_live(false), &snap(), Instant::now())), None, "nothing changed");
+        assert_eq!(tiles(d.tick(&nav_live(true), &snap(), Instant::now())), Some(3));
+        assert_eq!(tiles(d.tick(&nav_live(false), &snap(), Instant::now())), Some(4));
     }
 
     #[test]
@@ -416,7 +485,7 @@ mod tests {
     #[test]
     fn no_page_has_an_action_that_ends_a_flight() {
         for page in PageId::ALL {
-            for (action, which) in keys_of(page) {
+            for (action, which) in keys_of(page, false) {
                 if matches!(action.as_str(), "ship" | "foot") {
                     let game = func(&action, &which).2;
                     assert!(!NEVER.contains(&game), "{page:?}: {game}");
@@ -482,7 +551,7 @@ mod tests {
         d.select(PageId::Systems);
         let sent = d.tick(&crate::telemetry::sample_50(false), &snap(), Instant::now());
         assert!(matches!(sent[0], ToTablet::Page { page: PageId::Systems, .. }));
-        assert_eq!(sent.iter().filter(|m| matches!(m, ToTablet::Picture { .. })).count(), 15);
+        assert_eq!(sent.iter().filter(|m| matches!(m, ToTablet::Picture { .. })).count(), 17, "13 buttons and 4 indicators");
     }
 
     #[test]
@@ -525,7 +594,7 @@ mod tests {
         let (mut d, log) = deck();
         d.select(PageId::Flight);
         d.key_down(PageId::Flight, Slot(200));
-        d.key_down(PageId::Flight, split(PageId::Flight).1[0]);
+        d.key_down(PageId::Flight, split(PageId::Flight, false).1[0]);
         assert!(log.lock().unwrap().is_empty());
     }
 
@@ -536,7 +605,7 @@ mod tests {
         let (live, now) = (crate::telemetry::sample_50(false), Instant::now());
         let first = d.tick(&live, &snap(), now);
         let pictures = |m: &[ToTablet]| m.iter().filter(|m| matches!(m, ToTablet::Picture { .. })).count();
-        let (bezel, tiles) = split(PageId::Startup);
+        let (bezel, tiles) = split(PageId::Startup, false);
         assert!(matches!(first[0], ToTablet::Page { page: PageId::Startup, .. }));
         assert_eq!(pictures(&first), bezel.len() + tiles.len());
         assert!(first.iter().any(|m| matches!(m, ToTablet::Vitals(Some(v)) if v.shields[0].is_some())));

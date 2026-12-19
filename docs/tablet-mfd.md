@@ -100,3 +100,17 @@ removes a tablet.
 `sh tools/package_tablet.sh` makes `dist/star-panel-mfd.apk`. Without the GTK and WebKit
 development packages on Linux, build the PC program with `cargo build --no-default-features`
 (the harvestable map then opens in your browser).
+
+## The bottom row, and NAV mode
+
+Along the bottom of every page are the ship's warning lights: **PROX, RADAR, HIT, MISSILE**. When the ship is
+in **NAV mode** the screen changes to what matters on a quantum run: the **jump** (time left,
+destination, distance), the **quantum fuel** (the big dial) and **where you are** (the station).
+
+## Your own warning voices
+
+The built-in voices are synthetic (a Betty-style warning voice and a calm GPWS-style height voice).
+The well-known recordings are commercial, so none is shipped. To use any voice pack you have: put
+16-bit PCM WAV files named like the built-in ones (`radar_500.wav`, `missile_lock.wav`,
+`warning.wav` … the names in `data/voice/`) in a `voice` folder in Star-Panel's config folder.
+Those replace the built-in line of the same name.

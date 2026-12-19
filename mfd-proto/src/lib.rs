@@ -6,7 +6,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 /// Bumped whenever a message changes. `Hello` must stay the first variant of both enums with the
 /// same fields, so that two different versions can still tell each other apart.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 pub const PORT: u16 = 7943;
 
 /// The deck's pages, as deckbuild.rs names them.
@@ -117,6 +117,8 @@ pub enum Pressed {
 /// Levels from 0 to 1; shields in the order front, back, left, right, top, bottom.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Vitals {
+    /// the ship is in NAV mode: the screen shows the jump and the quantum fuel
+    pub nav: bool,
     pub shields: [Option<f32>; 6],
     pub hull: Option<f32>,
     pub hydrogen: Option<f32>,
@@ -144,7 +146,7 @@ mod tests {
 
     #[test]
     fn the_version_moved_with_the_wire_format() {
-        assert_eq!(VERSION, 3);
+        assert_eq!(VERSION, 4);
     }
 
     #[test]
@@ -170,7 +172,7 @@ mod tests {
             ToTablet::AuthResult(false),
             ToTablet::Page { page: PageId::Combat, bezel: vec![Slot(1)], tiles: vec![Slot(2)] },
             ToTablet::Picture { page: PageId::Combat, slot: Slot(1), png: vec![0x89, 1, 2] },
-            ToTablet::Vitals(Some(Vitals { shields: [Some(0.5), None, None, None, None, None], hull: Some(1.0), hydrogen: None, quantum: Some(0.1), speed: Some(12.0), altitude: None, g: Some(1.5) })),
+            ToTablet::Vitals(Some(Vitals { nav: false, shields: [Some(0.5), None, None, None, None, None], hull: Some(1.0), hydrogen: None, quantum: Some(0.1), speed: Some(12.0), altitude: None, g: Some(1.5) })),
             ToTablet::Status { game: true, auto: false },
         ];
         for m in down {
