@@ -1,19 +1,10 @@
-# Model card for alba (medium)
+Voice callouts are generated offline with Piper (tools/gen_voice.py) from two voices:
 
-* Language: en_GB (English, Great Britain)
-* Speakers: 1
-* Quality: medium
-* Samplerate: 22,050Hz
+* "Betty" (warnings and notices): en_US-ljspeech-high. Trained on the LJ Speech dataset
+  (https://keithito.com/LJ-Speech-Dataset/), public domain.
+* "GPWS" (height callouts): en_US-joe-medium. Voice dataset https://github.com/OHF-Voice/voice-datasets,
+  CC0.
 
-## Dataset
-
-* URL: https://datashare.ed.ac.uk/handle/10283/3270
-* License: https://creativecommons.org/licenses/by/4.0/
-
-## Training
-
-Finetuned from the U.S. English hifi_tts_92 base model (medium quality; the voice of Cori Samuel, Hi-Fi TTS reader 92), with MRD and SDP.
-
-Default inference settings are noise_scale 0.5 and noise_w 0.333.
-
+Neither is a recording of any aircraft's warning system or of any real warning voice: the style
+(terse, flat, said twice) is imitated, the voices are synthetic.
 Requires Piper 1.5 or higher.

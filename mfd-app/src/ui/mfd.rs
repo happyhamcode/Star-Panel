@@ -275,8 +275,60 @@ fn level_colour(x: f32) -> Color32 {
     }
 }
 
-/// Readouts across the top, shields drawn as seen in game (front at the top), hull and fuel bars
-/// beside them.
+/// Half the width of one shield arc, in degrees: four arcs with a gap between, as on the ship screen.
+const SHIELD_HALF: f32 = 38.0;
+
+/// Points on a circle from one angle to another, in degrees clockwise from straight up.
+fn arc(c: Pos2, r: f32, from: f32, to: f32) -> Vec<Pos2> {
+    let steps = (((to - from).abs() / 4.0).ceil() as usize).max(8);
+    (0..=steps)
+        .map(|i| {
+            let a = (from + (to - from) * i as f32 / steps as f32).to_radians();
+            c + vec2(a.sin(), -a.cos()) * r
+        })
+        .collect()
+}
+
+fn stroke_arc(p: &egui::Painter, c: Pos2, r: f32, from: f32, to: f32, width: f32, colour: Color32) {
+    p.add(Shape::line(arc(c, r, from, to), Stroke::new(width, colour)));
+}
+
+/// The part of a shield's arc that is lit: from its middle outwards, as much as is left of it.
+fn shield_span(middle: f32, level: f32) -> (f32, f32) {
+    let half = SHIELD_HALF * level.clamp(0.0, 1.0);
+    (middle - half, middle + half)
+}
+
+/// Where a gauge's needle points for a level: a 270 degree dial, the gap at the bottom.
+fn dial_angle(level: f32) -> f32 {
+    -135.0 + 270.0 * level.clamp(0.0, 1.0)
+}
+
+/// A round gauge: the level as a lit arc and a needle, the number inside, the name beneath.
+fn gauge(p: &egui::Painter, c: Pos2, r: f32, label: &str, value: Option<f32>) {
+    stroke_arc(p, c, r, -135.0, 135.0, 7.0, LINE);
+    for tick in 0..=4 {
+        let a = dial_angle(tick as f32 / 4.0).to_radians();
+        let dir = vec2(a.sin(), -a.cos());
+        p.line_segment([c + dir * (r - 12.0), c + dir * (r + 5.0)], Stroke::new(1.5_f32, DIM));
+    }
+    if let Some(x) = value {
+        let colour = level_colour(x);
+        if x > 0.0 {
+            stroke_arc(p, c, r, -135.0, dial_angle(x), 7.0, colour);
+        }
+        let a = dial_angle(x).to_radians();
+        let dir = vec2(a.sin(), -a.cos());
+        p.line_segment([c + dir * (r * 0.25), c + dir * (r - 14.0)], Stroke::new(3.0_f32, TEXT));
+        p.circle_filled(c, 5.0, colour);
+    }
+    let text = value.map_or("—".to_string(), |x| format!("{:.0}%", x * 100.0));
+    p.text(c + vec2(0.0, r * 0.52), Align2::CENTER_CENTER, text, FontId::monospace(17.0), TEXT);
+    p.text(c + vec2(0.0, r + 14.0), Align2::CENTER_CENTER, label, FontId::monospace(13.0), DIM);
+}
+
+/// Readouts across the top; the shields as four curved arcs round the ship as on the game's own
+/// screen; the hull as a bar, and the fuels as gauges.
 fn ship(p: &egui::Painter, area: Rect, v: &Vitals) {
     let small = FontId::monospace(13.0);
     let cells = readouts(v);
@@ -290,16 +342,21 @@ fn ship(p: &egui::Painter, area: Rect, v: &Vitals) {
 
     let ring = Rect::from_min_max(area.min, pos2(area.center().x, area.bottom()));
     let c = ring.center();
-    let r = (ring.width().min(ring.height()) / 2.0 - 24.0).max(20.0);
-    p.text(c, Align2::CENTER_CENTER, "SHIELDS", small.clone(), DIM);
-    // front, back, left, right: where they sit and which way the bar lies
-    for (i, at, flat) in [(0, vec2(0.0, -r), true), (1, vec2(0.0, r), true), (2, vec2(-r, 0.0), false), (3, vec2(r, 0.0), false)] {
+    let r = (ring.width().min(ring.height()) / 2.0 - 30.0).max(24.0);
+    // the ship, nose up
+    let ship_shape = vec![c + vec2(0.0, -r * 0.42), c + vec2(r * 0.26, r * 0.34), c + vec2(0.0, r * 0.2), c + vec2(-r * 0.26, r * 0.34)];
+    p.add(Shape::convex_polygon(ship_shape, PANEL, Stroke::new(1.5_f32, DIM)));
+    // front, right, back, left: where each arc sits (v.shields is front, back, left, right)
+    for (i, middle) in [(0, 0.0), (3, 90.0), (1, 180.0), (2, 270.0)] {
         let Some(x) = v.shields[i] else { continue };
-        let size = if flat { vec2(r, 12.0) } else { vec2(12.0, r) };
-        let bar = Rect::from_center_size(c + at, size);
-        p.rect_filled(bar, 0.0, level_colour(x).gamma_multiply(0.25 + 0.75 * x));
-        let off = at * 0.62;
-        p.text(c + off, Align2::CENTER_CENTER, format!("{:.0}", x * 100.0), FontId::monospace(16.0), TEXT);
+        stroke_arc(p, c, r, middle - SHIELD_HALF, middle + SHIELD_HALF, 9.0, LINE);
+        stroke_arc(p, c, r - 13.0, middle - SHIELD_HALF + 6.0, middle + SHIELD_HALF - 6.0, 1.5, LINE);
+        let (a, b) = shield_span(middle, x);
+        if b > a {
+            stroke_arc(p, c, r, a, b, 9.0, level_colour(x));
+        }
+        let at = middle.to_radians();
+        p.text(c + vec2(at.sin(), -at.cos()) * (r + 17.0), Align2::CENTER_CENTER, format!("{:.0}", x * 100.0), FontId::monospace(15.0), TEXT);
     }
     for (i, label) in [(4, "TOP"), (5, "BOTTOM")] {
         if let Some(x) = v.shields[i] {
@@ -308,18 +365,19 @@ fn ship(p: &egui::Painter, area: Rect, v: &Vitals) {
         }
     }
 
-    let bars = Rect::from_min_max(pos2(area.center().x + 16.0, area.top()), area.max);
-    let height = (bars.height() / 3.0).min(64.0);
-    for (i, (label, value)) in [("HULL", v.hull), ("H2", v.hydrogen), ("QT", v.quantum)].into_iter().enumerate() {
-        let top = bars.center().y - 1.5 * height + i as f32 * height;
-        let text = value.map_or(format!("{label}  —"), |x| format!("{label}  {:.0}%", x * 100.0));
-        p.text(pos2(bars.left(), top), Align2::LEFT_TOP, text, FontId::monospace(16.0), TEXT);
-        let track = Rect::from_min_size(pos2(bars.left(), top + 20.0), vec2(bars.width(), (height - 30.0).max(6.0)));
-        p.rect_filled(track, 0.0, LINE);
-        if let Some(x) = value {
-            p.rect_filled(Rect::from_min_size(track.min, vec2(track.width() * x, track.height())), 0.0, level_colour(x));
-        }
+    // the hull stays a bar; the two fuels are gauges
+    let right = Rect::from_min_max(pos2(area.center().x + 16.0, area.top()), area.max);
+    let text = v.hull.map_or("HULL  —".to_string(), |x| format!("HULL  {:.0}%", x * 100.0));
+    p.text(right.left_top(), Align2::LEFT_TOP, text, FontId::monospace(16.0), TEXT);
+    let track = Rect::from_min_size(pos2(right.left(), right.top() + 22.0), vec2(right.width(), 14.0));
+    p.rect_filled(track, 0.0, LINE);
+    if let Some(x) = v.hull {
+        p.rect_filled(Rect::from_min_size(track.min, vec2(track.width() * x, track.height())), 0.0, level_colour(x));
     }
+    let dials = Rect::from_min_max(pos2(right.left(), track.bottom() + 8.0), right.max);
+    let gr = (dials.width() / 4.0 - 10.0).min(dials.height() / 2.0 - 18.0).max(18.0);
+    gauge(p, pos2(dials.left() + dials.width() * 0.25, dials.center().y - 6.0), gr, "HYDROGEN", v.hydrogen);
+    gauge(p, pos2(dials.left() + dials.width() * 0.75, dials.center().y - 6.0), gr, "QUANTUM", v.quantum);
 }
 
 #[cfg(test)]
@@ -349,6 +407,33 @@ mod tests {
         assert_eq!(flash_style(Pressed::Refused(3)).1, "GAME: OPEN THE MAP");
         assert_eq!(flash_style(Pressed::NoKey).1, "NO KEY BOUND");
         assert_ne!(flash_style(Pressed::NoKey).0, flash_style(Pressed::Key).0);
+    }
+
+    #[test]
+    fn an_arc_stays_on_its_circle_and_runs_clockwise_from_the_top() {
+        let c = pos2(100.0, 100.0);
+        let pts = arc(c, 50.0, 0.0, 90.0);
+        assert!(pts.len() >= 8);
+        assert!(pts.iter().all(|p| ((*p - c).length() - 50.0).abs() < 0.01));
+        assert!((pts[0] - pos2(100.0, 50.0)).length() < 0.01, "0 degrees is straight up");
+        assert!((pts[pts.len() - 1] - pos2(150.0, 100.0)).length() < 0.01, "90 degrees is the right");
+    }
+
+    #[test]
+    fn a_shield_fills_from_the_middle_of_its_arc_outwards() {
+        assert_eq!(shield_span(0.0, 1.0), (-SHIELD_HALF, SHIELD_HALF));
+        let (a, b) = shield_span(180.0, 0.5);
+        assert!((a - (180.0 - SHIELD_HALF / 2.0)).abs() < 1e-4 && (b - (180.0 + SHIELD_HALF / 2.0)).abs() < 1e-4);
+        assert_eq!(shield_span(90.0, 0.0).0, shield_span(90.0, 0.0).1, "empty is nothing");
+    }
+
+    #[test]
+    fn a_dial_sweeps_270_degrees_with_the_gap_at_the_bottom() {
+        assert_eq!(dial_angle(0.0), -135.0);
+        assert_eq!(dial_angle(0.5), 0.0);
+        assert_eq!(dial_angle(1.0), 135.0);
+        assert_eq!(dial_angle(2.0), 135.0, "past full stays on the dial");
+        assert_eq!(dial_angle(-1.0), -135.0);
     }
 
     #[test]

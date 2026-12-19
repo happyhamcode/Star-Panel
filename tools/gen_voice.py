@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Generate Star-Panel's voice callouts with Piper (offline text-to-speech).
 
-    <piper-venv>/bin/python tools/gen_voice.py <voice.onnx> [out_dir] [--samples] [--only=key,key]
+    <piper-venv>/bin/python tools/gen_voice.py <betty.onnx> <gpws.onnx> [out_dir] [--samples] [--only=key,key]
 
-The speech engine is kept installed in tools/piper/ (venv + voices/, git-ignored):
-    tools/piper/venv/bin/python tools/gen_voice.py tools/piper/voices/en_GB-alba-medium.onnx --only=altitude
+Two voices: "Betty" (the cockpit warning woman: terse, flat, urgent, lines said twice) for every
+warning and notice, and the "GPWS" voice (calm, even, as in an airliner) for the height callouts
+(GPWS_KEYS). The speech engine is kept installed in tools/piper/ (venv + voices/, git-ignored):
+    tools/piper/venv/bin/python tools/gen_voice.py tools/piper/voices/en_US-ljspeech-high.onnx \\
+        tools/piper/voices/en_US-joe-medium.onnx
+(LJ Speech is public domain, Joe is CC0.)
 
 Writes one WAV per line (22.05 kHz mono 16-bit) to out_dir (default data/voice/), each run
 through a light ship-intercom filter: band-limited, gently compressed, normalised. With
@@ -17,18 +21,21 @@ import io, os, sys, wave
 import numpy as np
 from piper import PiperVoice, SynthesisConfig
 
+# The height callouts, in the GPWS voice; everything else is Betty.
+GPWS_KEYS = {"altitude", "check_altitude"} | {f"radar_{n}" for n in (500, 400, 300, 200, 100, 50, 20, 10, 5)}
+
 # key -> what is said. Keys are what the program plays (data/voice/<key>.wav).
 LINES = {
     # threat
-    "warning": "Warning.",
-    "danger": "Danger.",
-    "missile_lock": "Missile lock.",
-    "missile_warning": "Incoming missile.",
-    "radar_warning": "Radar warning.",
-    "proximity": "Proximity alert.",
+    "warning": "Warning. Warning.",
+    "danger": "Danger. Danger.",
+    "missile_lock": "Missile lock. Missile lock.",
+    "missile_warning": "Missile. Missile.",
+    "radar_warning": "Radar. Radar.",
+    "proximity": "Proximity. Proximity.",
     "taking_hits": "Taking fire.",
     "shields_dropping": "Shields dropping.",
-    "shields_down": "Shields down.",
+    "shields_down": "Shields down. Shields down.",
     "front_shields_down": "Front shields down.",
     "rear_shields_down": "Rear shields down.",
     "left_shields_down": "Left shields down.",
@@ -36,9 +43,9 @@ LINES = {
     "top_shields_down": "Top shields down.",
     "bottom_shields_down": "Bottom shields down.",
     "hull_damage": "Hull damage.",
-    "hull_critical": "Hull critical.",
-    "altitude": "Terrain.",
-    "check_altitude": "Check altitude.",
+    "hull_critical": "Hull critical. Hull critical.",
+    "altitude": "Terrain. Terrain.",
+    "check_altitude": "Sink rate.",
     # radar altitude callouts while descending (metres above the ground)
     "radar_500": "Five hundred.",
     "radar_400": "Four hundred.",
@@ -50,11 +57,11 @@ LINES = {
     "radar_10": "Ten.",
     "radar_5": "Five.",
     "job_complete": "Job completed at refinery.",
-    "health_critical": "Health critical.",
+    "health_critical": "Health critical. Health critical.",
     "taking_damage": "Taking damage.",
     # life support
     "oxygen_low": "Oxygen low.",
-    "oxygen_critical": "Oxygen critical.",
+    "oxygen_critical": "Oxygen critical. Oxygen critical.",
     "radiation_detected": "Radiation detected.",
     # navigation
     "quantum_ready": "Quantum drive ready.",
@@ -75,7 +82,7 @@ LINES = {
     # system
     "telemetry_connected": "Telemetry connected.",
 }
-SAMPLES = ["missile_lock", "quantum_ready", "oxygen_critical", "entering_armistice", "rear_shields_down"]
+SAMPLES = ["missile_lock", "radar_500", "radar_100", "altitude", "check_altitude", "oxygen_critical", "entering_armistice", "rear_shields_down"]
 
 
 def intercom(x, rate):
@@ -124,14 +131,18 @@ def write(path, pcm, rate):
 
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    model = args[0]
-    out = args[1] if len(args) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "voice")
-    voice = PiperVoice.load(model)
-    cfg = SynthesisConfig(length_scale=0.95, noise_scale=0.5, noise_w_scale=0.6)  # a touch brisk, steady
+    betty, gpws = PiperVoice.load(args[0]), PiperVoice.load(args[1])
+    out = args[2] if len(args) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "voice")
+    # Betty: brisk and flat (little variation in pitch or timing); GPWS: even and unhurried
+    cfgs = {"betty": SynthesisConfig(length_scale=0.82, noise_scale=0.25, noise_w_scale=0.2),
+            "gpws": SynthesisConfig(length_scale=0.98, noise_scale=0.3, noise_w_scale=0.3)}
+    def say(key):
+        g = key in GPWS_KEYS
+        return speak(gpws if g else betty, LINES[key], cfgs["gpws" if g else "betty"])
     if "--samples" in sys.argv:
         parts, rate = [], None
         for key in SAMPLES:
-            pcm, rate = speak(voice, LINES[key], cfg)
+            pcm, rate = say(key)
             parts += [pcm, np.zeros(int(0.45 * rate), dtype=np.int16)]
         os.makedirs(out, exist_ok=True)
         write(os.path.join(out, "sample.wav"), np.concatenate(parts), rate)
@@ -141,8 +152,8 @@ def main():
     only = next((a.split("=", 1)[1].split(",") for a in sys.argv if a.startswith("--only=")), None)
     lines = {k: v for k, v in LINES.items() if only is None or k in only}
     total = 0
-    for key, text in lines.items():
-        pcm, rate = speak(voice, text, cfg)
+    for key in lines:
+        pcm, rate = say(key)
         write(os.path.join(out, f"{key}.wav"), pcm, rate)
         total += pcm.nbytes
     print(f"wrote {len(lines)} lines to {os.path.normpath(out)} ({total / 1e6:.1f} MB)")
