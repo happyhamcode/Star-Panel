@@ -51,7 +51,11 @@ struct Shared {
     feed: Feed,
     keys: Keys,
     tap: Option<Arc<dyn Tap>>,
+    asker: Asker,
 }
+
+/// Answers a question from a tablet (slow: runs on its own thread).
+pub(super) type Asker = Arc<dyn Fn(&str) -> crate::ask::Reply + Send + Sync>;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -127,13 +131,13 @@ fn clean(name: &str) -> String {
     name.trim().chars().filter(|c| !c.is_control()).take(40).collect()
 }
 
-pub(super) fn start_with(feed: Feed, port: u16, store: PathBuf, keys: Keys, tap: Option<Arc<dyn Tap>>) -> std::io::Result<Handle> {
+pub(super) fn start_with(feed: Feed, port: u16, store: PathBuf, keys: Keys, tap: Option<Arc<dyn Tap>>, asker: Asker) -> std::io::Result<Handle> {
     let listener = TcpListener::bind(("0.0.0.0", port))?;
     let port = listener.local_addr()?.port();
     let udp = UdpSocket::bind(("0.0.0.0", port))?;
     listener.set_nonblocking(true)?;
     udp.set_read_timeout(Some(Duration::from_millis(200)))?;
-    let shared = Arc::new(Shared { stop: AtomicBool::new(false), store: Mutex::new(Store::load(store)), pending: Mutex::new(None), requests: AtomicU64::new(0), feed, keys, tap });
+    let shared = Arc::new(Shared { stop: AtomicBool::new(false), store: Mutex::new(Store::load(store)), pending: Mutex::new(None), requests: AtomicU64::new(0), feed, keys, tap, asker });
     let s = shared.clone();
     let accept = std::thread::spawn(move || {
         let mut open: Vec<JoinHandle<()>> = Vec::new();
@@ -317,6 +321,9 @@ fn session(s: &Shared, ws: &mut Socket, device: [u8; 16], mut link: Session) {
     let mut drawn: Option<Instant> = None;
     // a dashboard on another PC asked for the game's data: when it was last sent
     let mut feeding: Option<Option<Instant>> = None;
+    // answers come back from their own thread; one question at a time
+    let (answers, answered) = std::sync::mpsc::channel::<ToTablet>();
+    let asking = Arc::new(AtomicBool::new(false));
     'live: while !s.stop.load(Ordering::Relaxed) {
         let mut waiting = false;
         match poll(ws) {
@@ -331,6 +338,19 @@ fn session(s: &Shared, ws: &mut Socket, device: [u8; 16], mut link: Session) {
                     ToPc::KeyUp { page, slot } => deck.key_up(page, slot),
                     ToPc::SetAuto(on) => deck.set_auto(on),
                     ToPc::WantFeed => feeding = feeding.or(Some(None)),
+                    ToPc::Ask(question) => {
+                        if asking.swap(true, Ordering::SeqCst) {
+                            let text = "Still working on the last question.".to_string();
+                            let _ = answers.send(ToTablet::Answer { question, text, ai: false, ok: false });
+                        } else {
+                            let (ask, tx, done) = (s.asker.clone(), answers.clone(), asking.clone());
+                            std::thread::spawn(move || {
+                                let r = ask(&question);
+                                done.store(false, Ordering::SeqCst);
+                                let _ = tx.send(ToTablet::Answer { question, text: r.text, ai: r.ai, ok: r.ok });
+                            });
+                        }
+                    }
                     ToPc::Ping => {}
                     _ => break,
                 }
@@ -357,7 +377,7 @@ fn session(s: &Shared, ws: &mut Socket, device: [u8; 16], mut link: Session) {
                 break;
             }
         }
-        for m in deck.tick(&live, &snap, Instant::now()) {
+        for m in answered.try_iter().chain(deck.tick(&live, &snap, Instant::now())) {
             if send(ws, &m).is_err() {
                 break 'live;
             }
@@ -396,16 +416,20 @@ mod tests {
         d
     }
 
+    fn no_asker() -> Asker {
+        Arc::new(|q| crate::ask::Reply { text: format!("you asked: {q}"), ai: true, ok: true })
+    }
+
     fn server_on(port: u16, dir: PathBuf, log: Log) -> std::io::Result<Handle> {
         let keys: Keys = Arc::new(move || Some(Box::new(Record(log.clone())) as Box<dyn KeySink>));
         let feed: Feed = Arc::new(|| (json!({ "sections": {} }), json!({})));
-        start_with(feed, port, dir.join("tablets.json"), keys, None)
+        start_with(feed, port, dir.join("tablets.json"), keys, None, no_asker())
     }
 
     fn server_feeding(feed: Feed) -> (Handle, PathBuf) {
         let (log, dir) = (Log::default(), folder());
         let keys: Keys = Arc::new(move || Some(Box::new(Record(log.clone())) as Box<dyn KeySink>));
-        (start_with(feed, 0, dir.join("tablets.json"), keys, None).unwrap(), dir)
+        (start_with(feed, 0, dir.join("tablets.json"), keys, None, no_asker()).unwrap(), dir)
     }
 
     /// The next Feed frame, parsed.
@@ -548,6 +572,62 @@ mod tests {
         let t = Instant::now();
         feed_frame(&mut c);
         assert!(t.elapsed() >= Duration::from_millis(300), "at most about twice a second");
+    }
+
+    fn server_asking(asker: Asker) -> Handle {
+        let (log, dir) = (Log::default(), folder());
+        let keys: Keys = Arc::new(move || Some(Box::new(Record(log.clone())) as Box<dyn KeySink>));
+        let feed: Feed = Arc::new(|| (json!({ "sections": {} }), json!({})));
+        start_with(feed, 0, dir.join("tablets.json"), keys, None, asker).unwrap()
+    }
+
+    /// The next Answer, answering pings so the PC doesn't think the device went quiet.
+    fn answer_frame(c: &mut Client) -> (String, String, bool, bool) {
+        c.ws.get_ref().set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+        let until = Instant::now() + Duration::from_secs(60);
+        while Instant::now() < until {
+            c.send(ToPc::Ping);
+            if let Ok(Message::Binary(b)) = c.ws.read() {
+                if let Ok(ToTablet::Answer { question, text, ai, ok }) = decode(&b) {
+                    return (question, text, ai, ok);
+                }
+            }
+        }
+        panic!("no answer came");
+    }
+
+    #[test]
+    fn a_question_is_answered_and_the_answer_says_whose_question_it_was() {
+        let h = server_asking(Arc::new(|q| crate::ask::Reply { text: format!("re: {q}"), ai: true, ok: true }));
+        let mut c = Client::connect(&h);
+        let (secret, _) = c.pair(&h, true);
+        assert!(c.auth(&secret));
+        c.send(ToPc::Ask("cargo of a caterpillar".into()));
+        assert_eq!(answer_frame(&mut c), ("cargo of a caterpillar".into(), "re: cargo of a caterpillar".into(), true, true));
+    }
+
+    #[test]
+    fn a_second_question_while_one_is_being_answered_is_turned_away_at_once() {
+        // the first question is held until the test has seen the second one turned away
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let h = server_asking(Arc::new(move |_| {
+            let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(20));
+            crate::ask::Reply { text: "slow".into(), ai: false, ok: true }
+        }));
+        let mut c = Client::connect(&h);
+        let (secret, _) = c.pair(&h, true);
+        assert!(c.auth(&secret));
+        c.send(ToPc::Ask("one".into()));
+        c.send(ToPc::Ask("two".into()));
+        let (q, text, _, ok) = answer_frame(&mut c);
+        assert_eq!((q.as_str(), ok), ("two", false), "{text}");
+        release.send(()).unwrap();
+        let (q, text, _, ok) = answer_frame(&mut c);
+        assert_eq!((q.as_str(), text.as_str(), ok), ("one", "slow", true));
+        // and the next one is taken again
+        c.send(ToPc::Ask("three".into()));
+        assert_eq!(answer_frame(&mut c).0, "three");
     }
 
     #[test]

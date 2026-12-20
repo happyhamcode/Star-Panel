@@ -13,6 +13,19 @@ use super::{BAD, BG, DIM, INFO, LINE, OK, PANEL, TEXT, WARN};
 use crate::net::Cmd;
 
 const TABS: f32 = 54.0;
+/// The questions on the ASK screen: (the label on the chip, what is asked). There is no keyboard here.
+const QUESTIONS: [(&str, &str); 8] = [
+    ("RESPAWN", "Where can I set a respawn?"),
+    ("BEST HAULER", "What is the best ship for hauling?"),
+    ("BEST MINER", "What is the best ship for mining?"),
+    ("BEST SALVAGE", "What is the best ship for salvage?"),
+    ("QUANTANIUM", "Where do I mine Quantanium?"),
+    ("TARANITE", "Where do I mine Taranite?"),
+    ("QT PRICE", "What is the Quantanium price?"),
+    ("MEDBED", "What is a medbed?"),
+];
+/// Longest wait for an answer before the screen gives up on it.
+const ASK_WAIT: Duration = Duration::from_secs(45);
 /// How long a button keeps saying what its press came to.
 const FLASH: Duration = Duration::from_millis(1400);
 
@@ -32,6 +45,20 @@ pub(super) struct Mfd {
     real_touch: bool,
     /// what the last press of each button came to, as the PC reported
     flash: HashMap<Slot, (Pressed, Instant)>,
+    /// the ASK screen is showing instead of the ship
+    ask_open: bool,
+    /// the question being answered, and since when
+    asking: Option<(String, Instant)>,
+    /// the last answer: (question, text, worded by a model, found one)
+    answer: Option<(String, String, bool, bool)>,
+}
+
+/// Where the question chips go: four across, two rows, along the top of the screen.
+fn chip_rects(area: Rect) -> Vec<Rect> {
+    let (w, h, gap) = (area.width() / 4.0, 46.0, 6.0);
+    (0..QUESTIONS.len())
+        .map(|i| Rect::from_min_size(pos2(area.left() + (i % 4) as f32 * w, area.top() + (i / 4) as f32 * (h + gap)), vec2(w, h)).shrink2(vec2(3.0, 0.0)))
+        .collect()
 }
 
 /// The colour and short word for what a press came to.
@@ -83,6 +110,7 @@ impl Mfd {
     /// The PC is gone (it lets go of held keys itself).
     pub(super) fn lost(&mut self) {
         self.online = false;
+        self.asking = None;
         self.touches = Touches::default();
     }
 
@@ -104,6 +132,15 @@ impl Mfd {
             ToTablet::Pressed { page, slot, how } if Some(page) == self.page => {
                 self.flash.insert(slot, (how, Instant::now()));
                 ctx.request_repaint_after(FLASH);
+            }
+            ToTablet::Answer { question, text, ai, ok } => {
+                if self.asking.as_ref().is_some_and(|(q, _)| *q == question) {
+                    self.asking = None;
+                }
+                // "still working on the last one" must not wipe the answer that is coming for it
+                if ok || self.asking.is_none() {
+                    self.answer = Some((question, text, ai, ok));
+                }
             }
             ToTablet::Vitals(v) => self.vitals = v,
             ToTablet::Status { game, auto } => (self.game, self.auto) = (game, auto),
@@ -204,27 +241,74 @@ impl Mfd {
             panel(p, middle, 22.0, Color32::from_rgb(0x06, 0x0d, 0x14), Stroke::new(1.5_f32, LINE));
             brackets(p, middle.shrink(5.0), 16.0, Stroke::new(2.0_f32, INFO));
             self.centre(p, middle.shrink(18.0));
+            if self.ask_open {
+                self.ask_view(ui, middle.shrink(18.0), cmd);
+            }
 
             let tabs = Rect::from_min_max(pos2(screen.left(), body.bottom()), screen.max);
-            let width = tabs.width() / (PageId::ALL.len() + 2) as f32;
+            let width = tabs.width() / (PageId::ALL.len() + 3) as f32;
             let tab = |ui: &mut egui::Ui, i: usize, label: &str, on: bool| {
                 let r = Rect::from_min_size(pos2(tabs.left() + i as f32 * width, tabs.top()), vec2(width, tabs.height())).shrink2(vec2(3.0, 5.0));
                 let hit = ui.interact(r, ui.id().with(("tab", i)), Sense::click());
                 panel(ui.painter(), r, 8.0, if on { INFO } else { PANEL }, Stroke::new(1.5_f32, if on { INFO } else { LINE }));
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::monospace(14.0), if on { BG } else { TEXT });
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::monospace(12.5), if on { BG } else { TEXT });
                 hit.clicked()
             };
             for (i, page) in PageId::ALL.into_iter().enumerate() {
-                if tab(ui, i, page.label(), self.page == Some(page)) {
+                if tab(ui, i, page.label(), self.page == Some(page) && !self.ask_open) {
+                    self.ask_open = false;
                     let _ = cmd.send(Cmd::Send(ToPc::SelectPage(page)));
                 }
             }
-            if tab(ui, PageId::ALL.len(), if self.auto { "AUTO ON" } else { "AUTO OFF" }, self.auto) {
+            if tab(ui, PageId::ALL.len(), "ASK", self.ask_open) {
+                self.ask_open = !self.ask_open;
+            }
+            if tab(ui, PageId::ALL.len() + 1, if self.auto { "AUTO ON" } else { "AUTO OFF" }, self.auto) {
                 let _ = cmd.send(Cmd::Send(ToPc::SetAuto(!self.auto)));
             }
-            leave = tab(ui, PageId::ALL.len() + 1, "PCs", false);
+            leave = tab(ui, PageId::ALL.len() + 2, "PCs", false);
         });
         leave
+    }
+
+    /// The ASK screen: questions to tap, and what came back.
+    fn ask_view(&mut self, ui: &mut egui::Ui, area: Rect, cmd: &Sender<Cmd>) {
+        if self.asking.as_ref().is_some_and(|(_, at)| at.elapsed() > ASK_WAIT) {
+            let q = self.asking.take().map(|(q, _)| q).unwrap_or_default();
+            self.answer = Some((q, "The PC didn't answer in time.".into(), false, false));
+        }
+        let top = Rect::from_min_max(pos2(area.left(), area.top() + 40.0), area.max);
+        for (r, (label, question)) in chip_rects(top).into_iter().zip(QUESTIONS) {
+            let hit = ui.interact(r, ui.id().with(("ask", label)), Sense::click());
+            let busy = self.asking.is_some();
+            let mine = self.asking.as_ref().is_some_and(|(q, _)| q == question);
+            let edge = if mine { INFO } else { LINE };
+            panel(ui.painter(), r, 8.0, if mine { Color32::from_rgb(0x0c, 0x30, 0x42) } else { PANEL }, Stroke::new(1.5_f32, edge));
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::monospace(14.0), if busy && !mine { DIM } else { TEXT });
+            if hit.clicked() && self.online && !busy {
+                self.answer = None;
+                self.asking = Some((question.to_string(), Instant::now()));
+                let _ = cmd.send(Cmd::Send(ToPc::Ask(question.to_string())));
+            }
+        }
+        if self.asking.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+        }
+        let box_ = Rect::from_min_max(pos2(area.left(), top.top() + 2.0 * 46.0 + 18.0), area.max);
+        panel(ui.painter(), box_, 14.0, PANEL, Stroke::new(1.0_f32, LINE));
+        let inside = box_.shrink(14.0);
+        let (question, body, tag, colour) = match (&self.asking, &self.answer) {
+            (Some((q, _)), _) => (q.as_str(), "ASKING…".to_string(), "", INFO),
+            (None, Some((q, t, ai, ok))) => (q.as_str(), t.clone(), if !ok { "NO ANSWER" } else if *ai { "WORDED BY A MODEL FROM MELFINA'S NOTES" } else { "MELFINA'S OWN ANSWER" }, if *ok { TEXT } else { WARN }),
+            _ => ("", "Tap a question.".to_string(), "", DIM),
+        };
+        let p = ui.painter();
+        p.text(inside.left_top(), Align2::LEFT_TOP, question.to_uppercase(), FontId::monospace(12.0), DIM);
+        let mut job = egui::text::LayoutJob::simple(body, FontId::proportional(24.0), colour, inside.width());
+        job.wrap.max_rows = ((inside.height() - 52.0) / 28.0).max(1.0) as usize;
+        let galley = p.layout_job(job);
+        p.galley(inside.left_top() + vec2(0.0, 22.0), galley, colour);
+        p.text(inside.left_bottom(), Align2::LEFT_BOTTOM, tag, FontId::monospace(12.0), if colour == WARN { WARN } else { INFO });
     }
 
     fn centre(&self, p: &egui::Painter, area: Rect) {
@@ -235,7 +319,9 @@ impl Mfd {
             _ => None,
         };
         p.text(area.left_top(), Align2::LEFT_TOP, self.pc.to_uppercase(), FontId::monospace(13.0), DIM);
-        if let Some(page) = self.page {
+        if self.ask_open {
+            p.text(area.center_top() - vec2(0.0, 4.0), Align2::CENTER_TOP, "ASK", FontId::proportional(26.0), INFO);
+        } else if let Some(page) = self.page {
             p.text(area.center_top() - vec2(0.0, 4.0), Align2::CENTER_TOP, page.label(), FontId::proportional(26.0), INFO);
         }
         let nav = self.vitals.is_some_and(|v| v.nav);
@@ -243,6 +329,9 @@ impl Mfd {
         p.text(area.right_top(), Align2::RIGHT_TOP, state, FontId::monospace(13.0), colour);
         p.line_segment([pos2(area.left(), area.top() + 30.0), pos2(area.right(), area.top() + 30.0)], Stroke::new(1.0_f32, LINE));
 
+        if self.ask_open {
+            return; // the ASK screen is drawn over the rest
+        }
         // information keys along the bottom, the ship and its readouts above them
         let n = self.tiles.len().max(1) as f32;
         let side = (area.width() / n.max(4.0)).min(area.height() * if nav { 0.38 } else { 0.30 });
@@ -410,6 +499,38 @@ fn ship(p: &egui::Painter, area: Rect, v: &Vitals) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_question_chips_fit_the_screen_and_do_not_overlap() {
+        let area = Rect::from_min_size(pos2(100.0, 80.0), vec2(600.0, 300.0));
+        let chips = chip_rects(area);
+        assert_eq!(chips.len(), QUESTIONS.len());
+        for (i, a) in chips.iter().enumerate() {
+            assert!(area.contains_rect(*a), "{a:?}");
+            assert!(chips.iter().skip(i + 1).all(|b| !a.intersects(*b)), "{a:?} overlaps");
+        }
+    }
+
+    #[test]
+    fn an_answer_is_kept_and_a_busy_turn_away_does_not_replace_the_one_coming() {
+        let ctx = egui::Context::default();
+        let mut m = Mfd::connected("PC".into());
+        m.asking = Some(("one".into(), Instant::now()));
+        m.message(&ctx, ToTablet::Answer { question: "two".into(), text: "Still working".into(), ai: false, ok: false });
+        assert!(m.asking.is_some() && m.answer.is_none());
+        m.message(&ctx, ToTablet::Answer { question: "one".into(), text: "576 SCU".into(), ai: true, ok: true });
+        assert!(m.asking.is_none());
+        assert_eq!(m.answer, Some(("one".into(), "576 SCU".into(), true, true)));
+    }
+
+    #[test]
+    fn losing_the_pc_stops_the_wait() {
+        let mut m = Mfd::connected("PC".into());
+        m.asking = Some(("one".into(), Instant::now()));
+        m.lost();
+        assert!(m.asking.is_none());
+    }
+
 
     fn v(speed: Option<f32>, altitude: Option<f32>, g: Option<f32>) -> Vitals {
         Vitals { nav: false, shields: [None; 6], hull: None, hydrogen: None, quantum: None, speed, altitude, g }

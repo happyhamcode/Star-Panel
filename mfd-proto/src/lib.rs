@@ -6,7 +6,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 /// Bumped whenever a message changes. `Hello` must stay the first variant of both enums with the
 /// same fields, so that two different versions can still tell each other apart.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 pub const PORT: u16 = 7943;
 
 /// The deck's pages, as deckbuild.rs names them.
@@ -80,6 +80,8 @@ pub enum ToPc {
     Ping,
     /// another PC's dashboard: send the game's data as `ToTablet::Feed`
     WantFeed,
+    /// a question for the ASK screen (answered with `ToTablet::Answer`)
+    Ask(String),
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -98,6 +100,8 @@ pub enum ToTablet {
     Feed(Vec<u8>),
     /// what became of a button press, so the screen can say why one did nothing
     Pressed { page: PageId, slot: Slot, how: Pressed },
+    /// the answer to an `Ask`; `ok` false: `text` says why there is none; `ai` true: a model worded it
+    Answer { question: String, text: String, ai: bool, ok: bool },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -146,7 +150,7 @@ mod tests {
 
     #[test]
     fn the_version_moved_with_the_wire_format() {
-        assert_eq!(VERSION, 4);
+        assert_eq!(VERSION, 5);
     }
 
     #[test]

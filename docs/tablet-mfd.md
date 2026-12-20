@@ -114,3 +114,20 @@ The well-known recordings are commercial, so none is shipped. To use any voice p
 16-bit PCM WAV files named like the built-in ones (`radar_500.wav`, `missile_lock.wav`,
 `warning.wav` … the names in `data/voice/`) in a `voice` folder in Star-Panel's config folder.
 Those replace the built-in line of the same name.
+
+## ASK: questions on the tablet
+
+The **ASK** tab has question buttons (respawn, best hauler/miner/salvage ship, where to mine an ore, a
+price, "what is a medbed"). A tap sends the question to the PC, which runs **Melfina** (your own
+program, run as it is: `melfina sc "<question>"` for cited passages) and shows the answer. Off until you
+make `ask.json` in Star-Panel's config folder:
+
+```json
+{ "enabled": true, "melfina": "melfina", "provider": "gemini", "model": "gemini-2.5-flash", "key": "YOUR-KEY" }
+```
+
+- `provider`: `gemini`, `openai` (any OpenAI-compatible endpoint: also set `endpoint`, e.g. `https://host/v1`, and `model`), or `none` (Melfina's own short answer, nothing leaves the PC).
+- `key`: or leave it out and set the environment variable `STAR_PANEL_ASK_KEY`. It is never logged and goes only in the request header.
+- Only the question and Melfina's passages go to the model: not your ship, name, place or session. Free tiers of some services may use what you send to improve their products: check the terms of the one you pick.
+- If the model fails or runs out of free calls, Melfina's own short answer is shown with the reason. One question at a time.
+- Melfina's data comes from sources with their own terms (personal use only); Star-Panel does not ship any of it.

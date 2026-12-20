@@ -234,3 +234,32 @@ fn an_address_that_does_not_answer_is_reported() {
     };
     until(&events, "unreachable", |e| matches!(e, Event::Unreachable(_)));
 }
+
+/// A question goes to the real PC program, which runs a stand-in for the Melfina program and sends the
+/// answer back (no model: its own short answer).
+#[cfg(unix)]
+#[test]
+fn a_question_is_answered_from_the_melfina_program() {
+    use std::os::unix::fs::PermissionsExt;
+    let (port, config, dir) = (free_port(), folder("ask-pc"), folder("ask-app"));
+    let fake = dir.join("melfina");
+    std::fs::write(&fake, "#!/bin/sh\necho \"Caterpillar: 576 SCU ($2)\"\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(config.join("star-panel")).unwrap();
+    let ask = format!(r#"{{"enabled": true, "provider": "none", "melfina": {:?}}}"#, fake.display().to_string());
+    std::fs::write(config.join("star-panel/ask.json"), ask).unwrap();
+    let _server = pc(port, &config);
+    let (cmd, events) = app(&dir);
+    cmd.send(Cmd::Connect(addr(port))).unwrap();
+    until(&events, "connected", connected);
+    cmd.send(Cmd::Send(ToPc::Ask("cargo of a caterpillar".into()))).unwrap();
+    let seen = until(&events, "an answer", |e| matches!(e, Event::Msg(ToTablet::Answer { .. })));
+    match seen.last() {
+        Some(Event::Msg(ToTablet::Answer { question, text, ai, ok })) => {
+            assert_eq!(question, "cargo of a caterpillar");
+            assert_eq!(text, "Caterpillar: 576 SCU (--discord)");
+            assert!(*ok && !*ai);
+        }
+        other => panic!("{other:?}"),
+    }
+}

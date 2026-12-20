@@ -70,7 +70,7 @@ pub fn start(live: Arc<Mutex<telemetry::Live>>, snap: Arc<Mutex<String>>, opts: 
     let demo = opts.demo;
     let keys: server::Keys = Arc::new(move || demo.then(|| Box::new(Print) as Box<dyn KeySink>));
     let tap = if demo { Some(Arc::new(PrintTap) as Arc<dyn Tap>) } else { opts.tap };
-    server::start_with(feed, opts.port, crate::dirs::config().join("tablets.json"), keys, tap)
+    server::start_with(feed, opts.port, crate::dirs::config().join("tablets.json"), keys, tap, Arc::new(|q| crate::ask::ask(q)))
 }
 
 /// `star-panel --tablet`: serve from a terminal, asking there about new tablets.

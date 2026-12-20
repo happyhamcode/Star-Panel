@@ -15,6 +15,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod alerts;
+mod ask;
 mod blueprints;
 mod datapack;
 mod dirs;
