@@ -131,3 +131,11 @@ make `ask.json` in Star-Panel's config folder:
 - Only the question and Melfina's passages go to the model: not your ship, name, place or session. Free tiers of some services may use what you send to improve their products: check the terms of the one you pick.
 - If the model fails or runs out of free calls, Melfina's own short answer is shown with the reason. One question at a time.
 - Melfina's data comes from sources with their own terms (personal use only); Star-Panel does not ship any of it.
+
+## Future ideas
+
+- **Spooner Systems-style visuals** (noted 2026-12-21, not started). The user likes the look of
+  https://systems.citizenspooner.com/ (shields face by face, power screen, missile flash). Its licence is
+  all rights reserved and forbids copying its code or design, so nothing may be taken from it. Either get
+  written permission from its author first, or build the same ideas in our own design from a plain
+  description of what is wanted.
