@@ -51,6 +51,8 @@ pub(super) struct Mfd {
     asking: Option<(String, Instant)>,
     /// the last answer: (question, text, worded by a model, found one)
     answer: Option<(String, String, bool, bool)>,
+    /// the PC's clock when it last said (unix seconds, offset from UTC) and when that was, counted on from there
+    clock: Option<(i64, i32, Instant)>,
 }
 
 /// Where the question chips go: four across, two rows, along the top of the screen.
@@ -142,6 +144,7 @@ impl Mfd {
                     self.answer = Some((question, text, ai, ok));
                 }
             }
+            ToTablet::Clock { unix, offset } => self.clock = Some((unix, offset, Instant::now())),
             ToTablet::Vitals(v) => self.vitals = v,
             ToTablet::Status { game, auto } => (self.game, self.auto) = (game, auto),
             _ => {}
@@ -195,6 +198,7 @@ impl Mfd {
             ctx.request_repaint();
         }
         self.flash.retain(|_, (_, at)| at.elapsed() < FLASH);
+        ctx.request_repaint_after(Duration::from_millis(500)); // the clock
 
         let mut leave = false;
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG)).show(ctx, |ui| {
@@ -311,6 +315,14 @@ impl Mfd {
         p.text(inside.left_bottom(), Align2::LEFT_BOTTOM, tag, FontId::monospace(12.0), if colour == WARN { WARN } else { INFO });
     }
 
+    /// The PC's time and date, counted on since it last said.
+    fn clock_text(&self) -> (String, String) {
+        match self.clock {
+            Some((unix, offset, at)) => mfd_proto::clock::show(unix + at.elapsed().as_secs() as i64, offset),
+            None => ("--:--:--".into(), String::new()),
+        }
+    }
+
     fn centre(&self, p: &egui::Painter, area: Rect) {
         // the header: the PC on the left, the page in the middle, how it stands on the right
         let banner = match (self.online, self.game) {
@@ -327,6 +339,8 @@ impl Mfd {
         let nav = self.vitals.is_some_and(|v| v.nav);
         let (state, colour) = banner.unwrap_or(if nav { ("NAV MODE", INFO) } else { ("GAME LINKED", OK) });
         p.text(area.right_top(), Align2::RIGHT_TOP, state, FontId::monospace(13.0), colour);
+        let (time, date) = self.clock_text();
+        p.text(area.right_top() + vec2(0.0, 16.0), Align2::RIGHT_TOP, format!("{time}  {date}"), FontId::monospace(13.0), TEXT);
         p.line_segment([pos2(area.left(), area.top() + 30.0), pos2(area.right(), area.top() + 30.0)], Stroke::new(1.0_f32, LINE));
 
         if self.ask_open {
@@ -521,6 +535,15 @@ mod tests {
         m.message(&ctx, ToTablet::Answer { question: "one".into(), text: "576 SCU".into(), ai: true, ok: true });
         assert!(m.asking.is_none());
         assert_eq!(m.answer, Some(("one".into(), "576 SCU".into(), true, true)));
+    }
+
+    #[test]
+    fn the_clock_counts_on_from_what_the_pc_said_and_is_blank_before() {
+        let ctx = egui::Context::default();
+        let mut m = Mfd::connected("PC".into());
+        assert_eq!(m.clock_text().0, "--:--:--");
+        m.message(&ctx, ToTablet::Clock { unix: 1_797_948_333, offset: -5 * 3600 });
+        assert_eq!(m.clock_text(), ("09:05:33".into(), "TUE 22 DEC".into()));
     }
 
     #[test]

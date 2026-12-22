@@ -132,6 +132,11 @@ make `ask.json` in Star-Panel's config folder:
 - If the model fails or runs out of free calls, Melfina's own short answer is shown with the reason. One question at a time.
 - Melfina's data comes from sources with their own terms (personal use only); Star-Panel does not ship any of it.
 
+## The clock
+
+The screen's header shows the PC's real-world time and date (seconds included), in the PC's own time zone. The PC
+sends it when the tablet signs in and every 30 s; the tablet counts the seconds in between.
+
 ## Future ideas
 
 - **Spooner Systems-style visuals** (noted 2026-12-21, not started). The user likes the look of

@@ -203,6 +203,21 @@ fn next(s: &Shared, ws: &mut Socket) -> Result<ToPc, ()> {
     Err(())
 }
 
+/// How often the tablet is told the time again (it counts the seconds itself in between).
+const CLOCK_EVERY: Duration = Duration::from_secs(30);
+
+/// This PC's wall clock for the tablet: unix time and the local offset from UTC in seconds.
+fn clock_frame(unix: u64) -> ToTablet {
+    let (y, mo, d, h, mi) = crate::session::local_parts(unix);
+    ToTablet::Clock { unix: unix as i64, offset: local_offset(unix, (y, mo, d, h, mi)) }
+}
+
+/// The offset east of UTC that turns `unix` into the local (year, month, day, hour, minute) given.
+fn local_offset(unix: u64, (y, mo, d, h, mi): (i32, u32, u32, u32, u32)) -> i32 {
+    let local = mfd_proto::clock::days_from_civil(y.into(), mo.into(), d.into()) * 86_400 + i64::from(h * 3600 + mi * 60);
+    (local - (unix - unix % 60) as i64) as i32
+}
+
 fn send(ws: &mut Socket, m: &ToTablet) -> Result<(), ()> {
     ws.send(Message::Binary(encode(m))).map_err(drop)
 }
@@ -321,6 +336,7 @@ fn session(s: &Shared, ws: &mut Socket, device: [u8; 16], mut link: Session) {
     let mut drawn: Option<Instant> = None;
     // a dashboard on another PC asked for the game's data: when it was last sent
     let mut feeding: Option<Option<Instant>> = None;
+    let mut clock_sent: Option<Instant> = None;
     // answers come back from their own thread; one question at a time
     let (answers, answered) = std::sync::mpsc::channel::<ToTablet>();
     let asking = Arc::new(AtomicBool::new(false));
@@ -368,6 +384,13 @@ fn session(s: &Shared, ws: &mut Socket, device: [u8; 16], mut link: Session) {
         }
         if lock(&s.store).secret(device).is_none() {
             break;
+        }
+        if clock_sent.is_none_or(|t| t.elapsed() >= CLOCK_EVERY) {
+            clock_sent = Some(Instant::now());
+            let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            if send(ws, &clock_frame(unix)).is_err() {
+                break;
+            }
         }
         let (live, snap) = (s.feed)();
         if feeding.is_some_and(|at| at.is_none_or(|t| t.elapsed() >= FEED_EVERY)) {
@@ -574,6 +597,32 @@ mod tests {
         assert!(t.elapsed() >= Duration::from_millis(300), "at most about twice a second");
     }
 
+    #[test]
+    fn the_local_offset_comes_out_of_the_local_time_and_unix_time() {
+        // 14:05:33 UTC on 2026-12-22 is 09:05 at -5 h, and 00:05 on the 23rd at +10 h
+        assert_eq!(local_offset(1_797_948_333, (2026, 12, 22, 14, 5)), 0);
+        assert_eq!(local_offset(1_797_948_333, (2026, 12, 22, 9, 5)), -5 * 3600);
+        assert_eq!(local_offset(1_797_948_333, (2026, 12, 23, 0, 5)), 10 * 3600);
+        assert_eq!(local_offset(1_797_948_333, (2026, 12, 22, 19, 35)), 5 * 3600 + 1800, "half-hour zones");
+    }
+
+    #[test]
+    fn a_signed_in_tablet_is_told_the_time_straight_away() {
+        let (h, _, _) = server();
+        let mut c = Client::connect(&h);
+        let (secret, _) = c.pair(&h, true);
+        assert!(c.auth(&secret));
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        loop {
+            if let Some(ToTablet::Clock { unix, offset }) = c.recv() {
+                assert!((unix - now).abs() < 60, "{unix} vs {now}");
+                assert!(offset.abs() <= 14 * 3600 && offset % 60 == 0, "{offset}");
+                return;
+            }
+            c.send(ToPc::Ping);
+        }
+    }
+
     fn server_asking(asker: Asker) -> Handle {
         let (log, dir) = (Log::default(), folder());
         let keys: Keys = Arc::new(move || Some(Box::new(Record(log.clone())) as Box<dyn KeySink>));
@@ -699,6 +748,7 @@ mod tests {
         assert!(!c.paired);
         let (secret, ok) = c.pair(&h, true);
         assert!(ok && c.auth(&secret));
+        assert!(matches!(c.recv(), Some(ToTablet::Clock { .. })), "the time comes first");
         assert!(matches!(c.recv(), Some(ToTablet::Page { .. })));
         drop(c);
         let mut again = Client::connect(&h);
