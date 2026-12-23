@@ -7,8 +7,9 @@ ship's control panel.
 ![The Star-Panel window in a MISC Prospector](docs/images/window-ship.png)
 
 Star-Panel reads the game's own **local telemetry** (on your own PC) and its log files.
-It is **read-only**: it never talks to CIG's servers, never automates anything, and the only
-input it ever sends to the game is the key binding of a deck key **you press yourself**.
+It never talks to CIG's servers and never automates anything: the only thing it ever sends to the
+game is a deck key **you press yourself** or a voice command you give, as that key's binding or, on 5.0
+with your say-so, as the game's own action for it ([Game actions](#game-actions-50)).
 
 ---
 
@@ -48,6 +49,19 @@ environment.
 | In a ship | On foot |
 |:---:|:---:|
 | ![Ship view](docs/images/window-ship.png) | ![On foot view](docs/images/window-on-foot.png) |
+
+**On a phone or tablet:** Options > **Phone and tablet**, tick the box, open the address it shows in
+the device's browser on your home network, and enter its 4-digit code once. You get the same cards
+(tabs on a phone, a grid on a tablet), live, and a Controls tab of buttons that ask the game to do an
+action (5.0, with [game actions](#game-actions-50) on). Add the page to the home screen to open it
+full-screen. It's off until you turn it on, only paired devices see anything, and nothing leaves your
+network; the connection isn't encrypted, so use it on a home network you trust.
+
+**Arrange the panels for your screen:** Options > **Arrange panels**. Drag panels between columns by
+their grip, add columns, make a column 1 or 2 wide, and drop panels you don't want on **Hidden**.
+Each situation (in a ship, in a turret, in a ground vehicle, on foot) keeps its own arrangement.
+**Scale** (also Ctrl+= and Ctrl+−) makes everything bigger for 1440p and 4K screens. Five columns
+fit a 1080p screen without scrolling. **Reset to default** brings back the standard arrangement.
 
 - **Body**: health and heart rate, with **oxygen, body temperature, food and water** as gauges
   either side of your character.
@@ -162,8 +176,14 @@ Every crafting blueprint you've been rewarded, kept for good. The **Blueprints**
 - Browse by group and type with owned / total counts, or search everything at once.
 - **Missing** shows what you don't have yet. Mark one with **I own this**, or tick several and
   **Add selected**, with an optional month and year.
-- Each blueprint shows **what it takes to craft**, slot by slot (mineral and SCU, or item and
-  count), and the craft time.
+- Each blueprint's card shows **a picture of the item**, rendered from the game's own models
+  (armour as the whole set, front and back; paint variants in their own paint). Click it to see
+  it full size.
+- Under the name: the item's **size, grade, class and type** (and an armour piece's slot), the
+  game's **description**, and the **stats** it lists (damage reduction, flow rates, laser power,
+  magazine size, rate of fire …), with the maker as the game names it.
+- And **what it takes to craft**, slot by slot (mineral and SCU, or item and count), and the
+  craft time.
 - **Receivable only** (the default) limits the lists to blueprints the game actually rewards.
 - **Export / import** your list as JSON, to move it to another PC or keep a backup.
 
@@ -225,6 +245,8 @@ opens it.
 
 - Pick from 76 trades: ships and vehicles, armor, weapons, favors and parts. Each shows what its
   contract is called in game, what you get, and what Wikelo wants.
+- A **picture of the reward** (armour front and back; click it to see it full size) beside what
+  **Wikelo says** about the trade, in his own words from the game.
 - Every tracked trade keeps **its own count**, so the same item is never counted for two trades.
 - **Use** moves a material from your Storage to that trade; stop tracking and it goes back.
 - **All trades** lists everything you still have to find.
@@ -307,10 +329,13 @@ last step.
 
 ### Voice control
 
-Say a command and Star-Panel presses your own key for it: "computer, lower landing gear". **Options > Voice
+Say a command and Star-Panel presses your own key for it, or on 5.0 asks the game to do it
+([Game actions](#game-actions-50)): "computer, lower landing gear". **Options > Voice
 control** in the window has everything:
 
-- **133 commands** in ten groups (power, flight, targets, weapons, mining, on foot…). Change what you
+- **168 commands** in eleven groups (power, flight, targets, weapons, mining, on foot, emotes…). About
+  thirty, such as *engage quantum*, *refuel mode*, the turrets and the emotes, have no key by default and
+  need [game actions](#game-actions-50). Change what you
   say, add your own, or switch off what you don't want.
 - **Two ways to talk:** a wake word ("computer", or one you pick), or hold a Talk key: in the window, or
   the **Voice control** key on your deck. The microphone is open only while it listens or you hold Talk.
@@ -369,20 +394,59 @@ To remove it on Windows, delete the unpacked folder, then (if you want nothing l
 **OpenDeck plugin:** start OpenDeck once, then open **Options > Deck** in Star-Panel and click
 **Install plugin**. (On Linux, `./install.sh` does this for you.)
 
-**Turning on the game's telemetry.** On its first start Star-Panel does this for you and shows a
-banner (with Undo):
+**Turning on the game's telemetry.**
 
-- **Windows:** sets the user environment variable `GRPC_CLIENT_SERVER_ENABLED=true`.
-- **Linux:** adds the same setting to the game's Wine prefix (`user.reg`, found from the running
-  game or `~/Games/star-citizen`). It only edits the file while that prefix's Wine is closed, and
-  keeps a backup as `user.reg.star-panel.bak`.
+**Star Citizen 5.0 and later** have their own switches, at the bottom of **Options > Comms, FOIP, VR
+& Head Tracking** (CIG documents the same as `server.game.telemetry.*` lines in `user.cfg`):
+
+- **Game Telemetry**: turn it on.
+- **Game Telemetry Debug Info**: turn it on for the Server and performance panel and the deck's
+  performance keys (ping, server and frame rates). Everything else works without it.
+- **Game Telemetry Passphrase**: nothing to do. The game saves it in your profile, and Star-Panel
+  reads it from there, as CIG's own Stream Deck plugin does. To use another one, paste it into
+  Star-Panel's **Telemetry check** (below); it's kept on your PC and only sent to the game.
+
+With only 5.0 or later installed, Star-Panel changes nothing on your PC.
+
+**Before 5.0 (LIVE 4.10)** the game needs a setting on the PC, which Star-Panel makes on its first
+start and shows a banner (with Undo):
+
+- **Windows:** the user environment variable `GRPC_CLIENT_SERVER_ENABLED=true`.
+- **Linux:** the same setting in the game's Wine prefix (`user.reg`, found from the running game or
+  `~/Games/star-citizen`). It only edits the file while that prefix's Wine is closed, and keeps a
+  backup as `user.reg.star-panel.bak`.
 
 Then fully close the RSI Launcher (including its tray icon) and the game, and start them again.
-That's the only setup step.
 
-**On the 5.0 PTU** the game has its own switch as well: turn on **Options > Game Telemetry**, click **Game
-Telemetry Passphrase** to copy it, and paste it into Star-Panel's **Telemetry check** (below). It's kept on
-your PC and only sent to the game.
+Star-Panel needs **Game Telemetry Actions** only for [game actions](#game-actions-50), and **Local
+Services Access** can stay on **Local Only**.
+
+<a id="game-actions-50"></a>**Game actions (5.0).** The game can do many of its actions itself when a tool asks
+(CIG's `TriggerGameAction`): power, gear, VTOL, lights, doors, flight assists, weapons and more, about 190
+on the 5.0 PTU. Tick **Use the game's own actions for deck keys and voice** in the **Telemetry check**, and
+turn on **Game Telemetry Actions** in the game (Options > FOIP, at the bottom). Then a deck key or voice
+command whose action the game offers asks the game instead of pressing a key:
+
+- it works with no key bound, without the game window in front, and from another PC;
+- voice commands like "gear up" or "flight ready" use the game's own *set* actions (retract the gear,
+  power on), so they work even when the game doesn't say how things are now;
+- a held deck key holds the action as long (where the game lets it be held, up to 10 seconds).
+
+Everything the game doesn't offer (on-foot keys, turrets, targeting, views, dials) is still a key
+press, and so is an action the game doesn't take. Nothing is ever done by itself: only what you press or
+say. The **Telemetry check** shows how many actions the game offers.
+
+**Star-Panel on another PC** (a laptop or a second screen beside the game PC): set **Local Services
+Access** to **External** on the game PC, then type the game PC's network address (such as
+`192.168.1.20`) in Star-Panel's **Telemetry check > Game PC**, and paste the game PC's passphrase. If you
+gave the game another port (`grpc.client.server.port`), add it: `192.168.1.20:2950`, or `127.0.0.1:2950`
+for this PC. Only do this
+on a network you trust: with External, any PC on it can read the game and trigger its actions, and
+the passphrase isn't encrypted on the way. From another PC Star-Panel can't read the game's log, so
+contract pay and blueprints won't show up there.
+
+**Main menu and loading:** on 5.0 the top bar says when the game is in its main menu or loading.
+Time there, or with a menu open, isn't counted in the session's aUEC per hour.
 
 **No telemetry?** Click the status in the top bar (**Telemetry off** or **Game not running**) for the
 **Telemetry check**: it shows each step from the setting to the game and what to do about the one that's
@@ -428,7 +492,9 @@ How it behaves:
 - Use Star-Panel's **Profile switch** key rather than other plugins' profile keys, because
   OpenDeck lets only one plugin switch pages at a time.
 - **In combat** turns on with RADR / MISL / HIT warnings, shields or hull dropping, or your own
-  guns firing, and stays on for 60 s after the last sign.
+  guns firing, and stays on for 60 s after the last sign. The game's own "combat" operator mode
+  isn't a sign: 5.0 is in it for all ordinary flying with guns selected. It's the **Guns mode (5.0)**
+  state, for a page of its own.
 - Press the Auto profile key to pause or resume switching.
 - After you pick the same page by hand three times in the same situation, the key shows
   **rule idea**: one click in its settings adds that rule.
@@ -437,7 +503,8 @@ How it behaves:
 
 ## Notes
 
-- Key presses go to the focused window, like a real keyboard: keep the game focused.
+- Key presses go to the focused window, like a real keyboard: keep the game focused (game actions
+  don't need it: [Game actions](#game-actions-50)).
 - Your rebinds are read from the game's `actionmaps.xml` automatically. Defaults are built in.
 - After a game patch the window says so, and names can be rebuilt with **Rebuild names**.
 - **Updates:** the version button in the window's top bar lights up when something newer is out. To
@@ -501,6 +568,10 @@ cargo test --release
 | `tools/build_map.py` | Put the map's data (`data/map-data.json`) into the map page (`map/`), which is built into the program |
 | `tools/gen_blueprints.py` | Regenerate the blueprint catalog from a game-data export |
 | `tools/gen_missions.py` | Regenerate the missions that reward blueprints (briefs, rewards, enemies, unlocks) |
+| `tools/gen_items.py` | Regenerate what each craftable item is (size, grade, class, type, description, stats) |
+| `tools/gen_wikelo.py` | Regenerate Wikelo's trades and what he says about each |
+| `tools/extract_craft_items.py`, `tools/extract_wikelo_rewards.py` | Export craftable items and Wikelo's rewards from the game with [StarBreaker](https://github.com/diogotr7/StarBreaker) 0.4.0 or newer |
+| `tools/render_wikelo_rewards.py` | Render the exports' pictures with Blender and StarBreaker's add-on (`--app` puts them in `data/`) |
 | `tools/check_telemetry_schema.py` | Compare a new game build's telemetry schema with Star-Panel's |
 
 ---
@@ -524,6 +595,8 @@ everything the program sends or downloads is in the
   Sans; details in `data/fonts`.
 - **Ship pictures:** renders by Star-Destroyer at [scorg.tools](https://scorg.tools), used with
   permission.
+- **Item and reward pictures:** rendered from the game's models, exported with
+  [StarBreaker](https://github.com/diogotr7/StarBreaker) and its Blender add-on.
 - **Prices:** [UEX Corp](https://uexcorp.space), community-reported averages, fetched at most
   once an hour.
 - **Refinery data and engine:** research and development by
@@ -546,8 +619,8 @@ it must also be under GPL-3.0 with its source available. It comes with no warran
 The licence covers Star-Panel's own code and files. These keep their own terms:
 
 - Star Citizen names, game data and trademarks belong to Cloud Imperium Games. So do the planet
-  textures and station models on the map and the turret and ATLS pictures, which are made from
-  game files.
+  textures and station models on the map, the turret and ATLS pictures, and the item and Wikelo
+  reward pictures, which are made from game files.
 - Ship pictures by Star-Destroyer (scorg.tools) are used with permission and aren't covered by
   the GPL.
 - The "Alba" voice is CC BY 4.0 (see [Credits](#credits)).

@@ -1,7 +1,9 @@
 // Star Citizen local Game Telemetry API: the 5.0 PTU schema, which is a superset of 4.10.3 LIVE.
-// Extracted from the descriptors embedded in StarCitizen.exe; CIG does not publish it.
-// The action RPCs (ListTriggerableActions, TriggerGameAction) are used only by src/gameactions.rs, and
-// only when a person touches a tablet button: nothing is ever sent because telemetry changed.
+// Extracted from the descriptors embedded in StarCitizen.exe (tools/check_telemetry_schema.py keeps it so);
+// CIG publishes the same in github.com/cig-oss/starcitizen-sdk.
+// The action RPCs (ListTriggerableActions, TriggerGameAction) are as CIG documents them
+// (github.com/cig-oss/starcitizen-sdk, api.proto). Star-Panel calls TriggerGameAction only for a deck
+// key or voice command the player gives, never by itself.
 syntax = "proto3";
 
 package sc.game.telemetry.v1;
@@ -17,11 +19,6 @@ message TelemetryStreamResponse {
   .sc.game.telemetry.v1.ForceFeedbackFrame force_feedback = 7;
   .sc.game.telemetry.v1.TurretFrame turret = 8;
   .sc.game.telemetry.v1.GameFrame game = 9;
-}
-service GameTelemetryService {
-  rpc TelemetryStream(.sc.game.telemetry.v1.TelemetryStreamRequest) returns (stream .sc.game.telemetry.v1.TelemetryStreamResponse);
-  rpc TriggerGameAction(.sc.game.telemetry.v1.TriggerGameActionRequest) returns (.sc.game.telemetry.v1.TriggerGameActionResponse);
-  rpc ListTriggerableActions(.sc.game.telemetry.v1.ListTriggerableActionsRequest) returns (.sc.game.telemetry.v1.ListTriggerableActionsResponse);
 }
 message TriggerGameActionRequest {
   string action_name = 1;
@@ -50,6 +47,11 @@ message TriggerableAction {
 }
 message ListTriggerableActionsResponse {
   repeated .sc.game.telemetry.v1.TriggerableAction actions = 1;
+}
+service GameTelemetryService {
+  rpc TelemetryStream(.sc.game.telemetry.v1.TelemetryStreamRequest) returns (stream .sc.game.telemetry.v1.TelemetryStreamResponse);
+  rpc TriggerGameAction(.sc.game.telemetry.v1.TriggerGameActionRequest) returns (.sc.game.telemetry.v1.TriggerGameActionResponse);
+  rpc ListTriggerableActions(.sc.game.telemetry.v1.ListTriggerableActionsRequest) returns (.sc.game.telemetry.v1.ListTriggerableActionsResponse);
 }
 message Availability {
   bool enabled = 1;

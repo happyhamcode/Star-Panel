@@ -14,6 +14,7 @@
 // attach to the console they were started from (see main).
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod actions;
 mod alerts;
 mod ask;
 mod blueprints;
@@ -26,6 +27,7 @@ mod mfd;
 mod keyface;
 #[cfg(windows)]
 mod launcher;
+mod layout;
 mod names;
 mod opendeck;
 mod ships;
@@ -34,6 +36,7 @@ mod steel;
 mod storage;
 mod map_view;
 mod crash;
+mod game_install;
 mod wikelo;
 mod strip;
 mod tablet_ui;
@@ -50,6 +53,7 @@ mod deckstyle;
 mod setup;
 mod shields;
 mod patch;
+mod pictures;
 mod plugin;
 mod telemetry;
 mod update;
@@ -57,6 +61,7 @@ mod update;
 mod mic_win;
 mod voice;
 mod voice_get;
+mod web;
 #[cfg(windows)]
 mod win;
 
@@ -229,6 +234,11 @@ fn default_log(game: Option<&Game>) -> PathBuf {
             "Games/star-citizen/drive_c/Program Files/Roberts Space Industries/StarCitizen/LIVE/Game.log",
         )
     }
+}
+
+/// The running game's StarCitizen.exe, if it says where it is.
+pub fn find_game_exe() -> Option<PathBuf> {
+    find_game().and_then(|g| g.exe)
 }
 
 /// The LIVE channel folder (blueprints count from LIVE only): beside the running game's channel
@@ -879,7 +889,7 @@ impl Monitor {
         o += &match self.game_telemetry {
             Some((ip, true)) => format!("game telemetry (local): UP  {ip}:{GAME_TELEMETRY_PORT}  (GameTelemetryService, read by e.g. SCForge Bridge)\n"),
             Some((ip, false)) => format!("game telemetry (local): port {GAME_TELEMETRY_PORT} on {ip} is held by another process, not StarCitizen.exe\n"),
-            None => format!("game telemetry (local): not listening on :{GAME_TELEMETRY_PORT}  (Options > Game Telemetry off, not in the verse, or disabled by CIG)\n"),
+            None => format!("game telemetry (local): not listening on :{GAME_TELEMETRY_PORT}  (5.0: Options > FOIP > Game Telemetry off, not in the verse, or disabled by CIG)\n"),
         };
         o += &format!("\ngRPC services ({}):\n", self.log.services.len());
         for (name, s) in &self.log.services {
@@ -1068,6 +1078,52 @@ fn main() {
         if !resources::open_map(place.as_deref()) {
             eprintln!("star-panel: the harvestable map wasn't found");
             std::process::exit(1);
+        }
+        return;
+    }
+    // the game actions the running game offers now (5.0), and which Star-Panel functions they cover
+    if env::args().any(|a| a == "--game-actions") {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
+        match rt.block_on(actions::list()) {
+            Ok(list) => {
+                let ours: std::collections::BTreeSet<&str> = keys::DEFAULTS.iter().map(|(a, _)| *a).collect();
+                for (name, cat, hold) in &list {
+                    println!("{}\t{name}\t{cat}{}", if ours.contains(name.as_str()) { "both" } else { "game" }, if *hold { "\tholdable" } else { "" });
+                }
+                for a in ours.iter().filter(|a| !list.iter().any(|(n, _, _)| n == *a)) {
+                    println!("keys\t{a}");
+                }
+                eprintln!("{} game actions, {} Star-Panel functions, {} in both", list.len(), ours.len(), list.iter().filter(|(n, _, _)| ours.contains(n.as_str())).count());
+            }
+            Err(e) => {
+                eprintln!("star-panel: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    // what the game's telemetry says now, as Star-Panel reads it: star-panel --telemetry-dump [seconds]
+    if let Some(pos) = env::args().position(|a| a == "--telemetry-dump") {
+        let secs = env::args().nth(pos + 1).and_then(|s| s.parse::<u64>().ok()).unwrap_or(4);
+        let live = std::sync::Arc::new(std::sync::Mutex::new(telemetry::Live::default()));
+        let up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        telemetry::spawn(std::sync::Arc::clone(&live), up);
+        thread::sleep(Duration::from_secs(secs));
+        let v = live.lock().map(|l| l.to_value()).unwrap_or_default();
+        println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+        return;
+    }
+    // one game action, once, for testing: star-panel --game-action v_lights_on [hold ms]
+    if let Some(pos) = env::args().position(|a| a == "--game-action") {
+        let name = env::args().nth(pos + 1).unwrap_or_default();
+        let hold = env::args().nth(pos + 2).and_then(|h| h.parse::<u64>().ok()).map(Duration::from_millis);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
+        match rt.block_on(actions::trigger_once(&name, hold)) {
+            Ok(said) => println!("{name}: {said}"),
+            Err(e) => {
+                eprintln!("star-panel: {e}");
+                std::process::exit(1);
+            }
         }
         return;
     }

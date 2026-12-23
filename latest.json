@@ -1,18 +1,18 @@
 {
   "app": {
-    "version": "1.1.1",
-    "notes": "Fixes the map on Windows, which never showed. The map is now built into the program and the OpenDeck plugin installs with a button (Options > Deck), so the Windows download no longer holds the files we think Defender mistook for a virus."
+    "version": "1.4.0",
+    "notes": "Pictures of every craftable item and every Wikelo reward (click to enlarge), with each item's size, grade, class, description and stats on its card, the right maker on 1,250 more blueprints, and paint variants in their own paint."
   },
   "data2": {
-    "pack": 4,
+    "pack": 7,
     "format": 2,
-    "game": "PTU 5.0.205.6879",
-    "size": 444249
+    "game": "PTU 5.0.205.26720",
+    "size": 508586
   },
   "data": {
-    "pack": 4,
+    "pack": 7,
     "format": 1,
-    "game": "PTU 5.0.205.6879",
-    "size": 4840829
+    "game": "PTU 5.0.205.26720",
+    "size": 4905458
   }
 }

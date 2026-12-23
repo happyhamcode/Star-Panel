@@ -12,6 +12,10 @@
 //!   change waits until it's closed.
 //!
 //! Either way the launcher and game read the value when they start, so they need a restart.
+//!
+//! Only before 5.0: from 5.0 the game has its own switch (Options > FOIP, at the bottom, or
+//! server.game.telemetry.enabled in user.cfg, as CIG documents it), so with only 5.0 or later
+//! installed Star-Panel changes nothing on the PC.
 
 use std::time::{Duration, Instant};
 
@@ -31,6 +35,8 @@ pub enum State {
     Failed(String),
     /// Undone by the user.
     Undone,
+    /// Every installed game has its own switch (5.0 and later): nothing to set.
+    NotNeeded,
 }
 
 pub struct Setup {
@@ -41,7 +47,11 @@ pub struct Setup {
 
 impl Setup {
     pub fn run() -> Self {
-        Setup { state: ensure(), dismissed: false, last_try: Instant::now() }
+        // the demo (SC_NETMON_DEMO, for pictures of the window) saves nothing: it leaves the game's
+        // Wine prefix alone too
+        let demo = std::env::var_os("SC_NETMON_DEMO").is_some();
+        let state = if !demo && crate::game_install::needs_variable() { ensure() } else { State::NotNeeded };
+        Setup { state, dismissed: false, last_try: Instant::now() }
     }
 
     /// Retry while waiting (e.g. until the game is closed).
@@ -76,9 +86,9 @@ impl Setup {
             return None;
         }
         match &self.state {
-            State::AlreadyOn => None,
+            State::AlreadyOn | State::NotNeeded => None,
             State::Enabled => Some((
-                "Star Citizen telemetry is now enabled. Fully close the RSI Launcher (including its tray icon) and the game, then start them again. On the 5.0 PTU, also turn on Options, Game Telemetry in the game.".into(),
+                "Star Citizen telemetry is now enabled. Fully close the RSI Launcher (including its tray icon) and the game, then start them again. On the 5.0 PTU, also turn on Game Telemetry at the bottom of Options > FOIP in the game.".into(),
                 true,
             )),
             State::Waiting(why) => Some((why.clone(), false)),

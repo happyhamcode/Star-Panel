@@ -104,6 +104,33 @@ fn eta(secs: f64, amber: f64, red: f64, what: &'static str) -> Eta {
 pub const TEMP_LOW: f64 = 35.0;
 pub const TEMP_HIGH: f64 = 39.0;
 
+/// Where the game is (5.0): main menu, loading, in the verse; None when it doesn't say (4.10).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Where {
+    MainMenu,
+    Loading,
+    InGame,
+}
+
+pub fn game_where(live: &Value) -> Option<Where> {
+    match sec(live, "game")?.get("state")?.as_i64()? {
+        1 => Some(Where::MainMenu),
+        2 => Some(Where::Loading),
+        3 => Some(Where::InGame),
+        _ => None,
+    }
+}
+
+/// A menu is open over the game, or you're not in the verse: time that isn't play.
+pub fn not_playing(live: &Value) -> bool {
+    matches!(game_where(live), Some(Where::MainMenu | Where::Loading)) || sec(live, "game").and_then(|g| g.get("menu_open")).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// The game is sending this section (5.0 sends "game"; LIVE 4.10 doesn't).
+pub fn sec_present(live: &Value, k: &str) -> bool {
+    sec(live, k).is_some()
+}
+
 fn sec<'a>(live: &'a Value, k: &str) -> Option<&'a Value> {
     let x = live.pointer(&format!("/sections/{k}"))?;
     (!x["stale"].as_bool().unwrap_or(true)).then(|| &x["data"])
@@ -139,6 +166,8 @@ fn lit(vs: &Value, key: &str) -> bool {
     matches!(light(vs, key), 3..=6)
 }
 
+/// After the shields are switched back on, their level is no sign of a fight for this long.
+const SHIELDS_SETTLE: Duration = Duration::from_secs(6);
 const COMBAT_HOLD: Duration = Duration::from_secs(60); // "In combat" lasts this long after the last sign
 const SHORT_HOLD: Duration = Duration::from_secs(3);
 const TAKEOFF_WINDOW: Duration = Duration::from_secs(60); // landed this recently
@@ -163,6 +192,8 @@ pub struct Insights {
     hull: Trend,
     health: Trend,
     combat_until: Option<Instant>,
+    /// when the shields (or the ship) were last seen switched off: their fall then is no fight
+    shields_off_at: Option<Instant>,
     landing_until: Option<Instant>,
     quantum_until: Option<Instant>,
     last_landed: Option<Instant>,
@@ -368,7 +399,14 @@ impl Insights {
             Some(x) => tr.recent_max(t, 5.0).map(|m| m - x > by).unwrap_or(false),
             None => false,
         };
-        let shields_dropping = dropping(&self.shield, shield, 0.03);
+        // shields switched off on purpose (generators, emitters or the whole ship) fade by
+        // themselves: that isn't a sign of a fight, then or for a few seconds after they're back on
+        let off = |k: &str| vs.and_then(|v| v.pointer(&format!("/power/{k}"))).and_then(Value::as_bool) == Some(false);
+        if off("shield_generators") || off("shield_emitters") || off("powerplants") {
+            self.shields_off_at = Some(now);
+        }
+        let switched_off = self.shields_off_at.is_some_and(|at| now.duration_since(at) < SHIELDS_SETTLE);
+        let shields_dropping = !switched_off && dropping(&self.shield, shield, 0.03);
         let hull_dropping = dropping(&self.hull, hull, 0.01);
         let hurt = dropping(&self.health, health, 0.02);
 
@@ -674,6 +712,18 @@ impl Insights {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn performance_needs_debug_info() {
+        // 5.0 with Debug Info on, then off (the game block comes without its debug part)
+        let mut live = crate::telemetry::sample_50(true);
+        assert!(super::sec_present(&live, "game") && super::perf_block(&live).is_some());
+        live["sections"]["game"]["data"]["debug"] = serde_json::Value::Null;
+        assert!(super::sec_present(&live, "game") && super::perf_block(&live).is_none());
+        // LIVE 4.10 sends no game block at all: nothing to say about Debug Info
+        live["sections"].as_object_mut().unwrap().remove("game");
+        assert!(!super::sec_present(&live, "game"));
+    }
+
     use super::*;
     use serde_json::json;
 
@@ -733,6 +783,22 @@ mod tests {
         ins.update_at(&calm, t0 + Duration::from_secs(62));
         assert!(!ins.combat);
         assert_eq!(ins.threat, Level::Calm);
+        // shields switched off on purpose fade by themselves: no fight
+        let mut quiet = Insights::default();
+        let shields = |level: f64, on: bool| frame(json!({}), Some(json!({ "class_name": "ANVL_Arrow", "health": 1.0, "shields": { "level": level, "faces": [level] },
+            "power": { "powerplants": true, "shield_generators": on, "shield_emitters": true } })), None);
+        quiet.update_at(&shields(1.0, true), t0);
+        for (k, level) in [0.8, 0.5, 0.2, 0.0].into_iter().enumerate() {
+            quiet.update_at(&shields(level, false), t0 + Duration::from_secs(1 + k as u64));
+            assert!(!quiet.combat, "shields off, falling to {level}");
+        }
+        quiet.update_at(&shields(0.1, true), t0 + Duration::from_secs(6));
+        assert!(!quiet.combat, "back on, rising");
+        // the same fall with the shields on is taking fire
+        let mut hit = Insights::default();
+        hit.update_at(&shields(1.0, true), t0);
+        hit.update_at(&shields(0.8, true), t0 + Duration::from_secs(1));
+        assert!(hit.combat && hit.combat_sign == "shields dropping");
         // firing your own guns counts as combat
         let firing = frame(json!({}), Some(json!({ "class_name": "ANVL_Arrow" })), Some(json!({ "gunfire": 0.4 })));
         ins.update_at(&firing, t0 + Duration::from_secs(63));

@@ -1,8 +1,9 @@
 //! Live reader for the game's local Game Telemetry service
 //! (`sc.game.telemetry.v1.GameTelemetryService` on 127.0.0.1:2942).
 //!
-//! Read-only: it only calls `TelemetryStream`. It connects only while the monitor sees the
-//! game listening on the port, and only to 127.0.0.1.
+//! Read-only: it only calls `TelemetryStream`. On this PC it connects only while the monitor sees
+//! the game listening on the port. It can also read the game on another PC of the network (5.0:
+//! Options > FOIP > Local Services Access: External there), then it simply keeps trying.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,7 +21,47 @@ use pb::game_event::GameEventType;
 use pb::game_telemetry_service_client::GameTelemetryServiceClient;
 use pb::{TelemetryStreamRequest, TelemetryStreamResponse};
 
-const ENDPOINT: &str = "http://127.0.0.1:2942";
+const LOCAL: &str = "127.0.0.1:2942";
+
+/// The game PC's address as set in the Telemetry check, or None for this PC.
+pub fn game_pc() -> Option<String> {
+    std::fs::read_to_string(game_pc_file()).ok().and_then(|s| address(&s))
+}
+
+fn game_pc_file() -> std::path::PathBuf {
+    crate::dirs::config().join("telemetry-address")
+}
+
+/// "192.168.1.20", "gamepc.local:2943", "[fe80::1]" -> host:port; None for this PC or nonsense.
+pub fn address(typed: &str) -> Option<String> {
+    let t = typed.trim();
+    if t.is_empty() || t.len() > 100 || !t.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c)) {
+        return None;
+    }
+    let (host, port) = match t.rsplit_once(':') {
+        // a port after a name or IPv4, or after ]
+        // the game accepts ports from 1024 (grpc.client.server.port)
+        Some((h, p)) if !h.is_empty() && (!h.contains(':') || h.ends_with(']')) => (h, p.parse::<u16>().ok().filter(|p| *p >= 1024)?),
+        _ => (t, 2942),
+    };
+    if matches!(host, "localhost" | "127.0.0.1" | "[::1]") && port == 2942 {
+        return None;
+    }
+    let host = if host.contains(':') && !host.starts_with('[') { format!("[{host}]") } else { host.to_string() };
+    Some(format!("{host}:{port}"))
+}
+
+/// Set (or with an empty text, clear) the game PC. False if it isn't an address.
+pub fn set_game_pc(s: &str) -> bool {
+    if s.trim().is_empty() {
+        let _ = std::fs::remove_file(game_pc_file());
+        return true;
+    }
+    match address(s) {
+        Some(a) => crate::dirs::save(&game_pc_file(), a).is_ok(),
+        None => false,
+    }
+}
 /// A section not refreshed for this long is treated as gone (e.g. you left the seat).
 const STALE: Duration = Duration::from_secs(3);
 /// Another PC's data, when it was last heard: older than this, it isn't shown.
@@ -34,6 +75,8 @@ pub struct Live {
     connected: bool,
     /// the game still has its telemetry port open (false = it was closed, or left the verse)
     port_up: bool,
+    /// reading the game on another PC: its address
+    remote: Option<String>,
     status: String,
     frames: u64,
     rate: f32,
@@ -46,6 +89,9 @@ pub struct Live {
     events_total: u64,
     /// the game's data from another PC (Options > Game PC), and when it arrived
     remote: Option<(Value, Instant)>,
+    /// the tracked contract's details: the game sends them once per revision ("keep the last
+    /// details received", CIG's SDK), and frames after that carry only the revision
+    contract: Option<Value>,
 }
 
 impl Live {
@@ -78,6 +124,7 @@ impl Live {
         if let Some(a) = &f.actor {
             let mut j = json!(a);
             name_seat(&mut j);
+            keep_contract(&mut j, &mut self.contract);
             put("actor", j);
         }
         if let Some(v) = &f.vehicle {
@@ -154,6 +201,7 @@ impl Live {
         json!({
             "connected": self.connected,
             "port_up": self.port_up,
+            "remote": self.remote,
             "status": self.status,
             "frames": self.frames,
             "rate": (self.rate * 10.0).round() / 10.0,
@@ -231,10 +279,16 @@ fn name_seat(a: &mut Value) {
     }
 }
 
-/// The passphrase from the game's options (5.0: Options > Game Telemetry Passphrase), which apps must
-/// send to connect. The user pastes it in the Telemetry check; it only ever goes to the game on this PC.
-pub fn passphrase() -> Option<String> {
+/// The passphrase pasted in the Telemetry check (5.0: Options > FOIP, at the bottom: Game Telemetry
+/// Passphrase). It only goes to the game: this PC's, or the game PC set there.
+pub fn typed_passphrase() -> Option<String> {
     std::fs::read_to_string(passphrase_file()).ok().and_then(|s| clean(&s))
+}
+
+/// The passphrase to send: the one pasted in the Telemetry check, else the one the game saved in
+/// its player profile on this PC (not for a game on another PC: this PC's profile isn't its).
+pub fn passphrase() -> Option<String> {
+    typed_passphrase().or_else(|| if game_pc().is_none() { crate::game_install::saved_passphrase() } else { None })
 }
 
 pub(crate) fn passphrase_file() -> std::path::PathBuf {
@@ -274,6 +328,24 @@ fn request(passphrase: Option<&str>) -> tonic::Request<TelemetryStreamRequest> {
     r
 }
 
+/// The tracked contract's details stay between the frames that carry only its revision; no
+/// tracked contract (the field gone) forgets them.
+fn keep_contract(actor: &mut Value, kept: &mut Option<Value>) {
+    let Some(tc) = actor.pointer_mut("/state/tracked_contract") else { return };
+    if tc.is_null() {
+        *kept = None;
+        return;
+    }
+    match tc.get("details").filter(|d| !d.is_null()) {
+        Some(d) => *kept = Some(d.clone()),
+        None => {
+            if let Some(d) = kept {
+                tc["details"] = d.clone();
+            }
+        }
+    }
+}
+
 /// What `status` starts with when the game wants a passphrase, or another one.
 pub const LOCKED: &str = "the game wants its telemetry passphrase";
 
@@ -293,7 +365,9 @@ fn set(live: &Arc<Mutex<Live>>, f: impl FnOnce(&mut Live)) {
 
 async fn run(live: Arc<Mutex<Live>>, port_up: Arc<AtomicBool>) {
     loop {
-        if !port_up.load(Ordering::Relaxed) {
+        let remote = game_pc();
+        set(&live, |l| l.remote = remote.clone());
+        if remote.is_none() && !port_up.load(Ordering::Relaxed) {
             set(&live, |l| {
                 l.connected = false;
                 l.port_up = false;
@@ -303,7 +377,7 @@ async fn run(live: Arc<Mutex<Live>>, port_up: Arc<AtomicBool>) {
             continue;
         }
 
-        let result = stream_once(&live, &port_up).await;
+        let result = stream_once(&live, &port_up, remote.as_deref()).await;
         set(&live, |l| {
             if l.connected {
                 l.event(format!("telemetry stream lost: {}", result.as_ref().err().map(String::as_str).unwrap_or("ended")));
@@ -320,11 +394,15 @@ async fn run(live: Arc<Mutex<Live>>, port_up: Arc<AtomicBool>) {
         // passphrase isn't tried over and over: every 30 s, or as soon as there's another one
         let locked = result.as_ref().is_err_and(|e| e == LOCKED);
         let tried = passphrase();
-        for k in 0..if locked { 300 } else { 20 } {
-            if locked && (!port_up.load(Ordering::Relaxed) || k % 10 == 9 && passphrase() != tried) {
+        for k in 0..if locked { 300 } else if remote.is_some() { 30 } else { 20 } {
+            if locked && (remote.is_none() && !port_up.load(Ordering::Relaxed) || k % 10 == 9 && passphrase() != tried) {
                 break;
             }
-            set(&live, |l| l.port_up = port_up.load(Ordering::Relaxed));
+            // the address changed in the Telemetry check: try the new one now
+            if k % 10 == 9 && game_pc() != remote {
+                break;
+            }
+            set(&live, |l| l.port_up = remote.is_some() || port_up.load(Ordering::Relaxed));
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
@@ -337,9 +415,11 @@ fn refused(s: tonic::Status) -> String {
     }
 }
 
-async fn stream_once(live: &Arc<Mutex<Live>>, port_up: &Arc<AtomicBool>) -> Result<(), String> {
-    let channel = tonic::transport::Endpoint::from_static(ENDPOINT)
-        .connect_timeout(Duration::from_secs(2))
+async fn stream_once(live: &Arc<Mutex<Live>>, port_up: &Arc<AtomicBool>, remote: Option<&str>) -> Result<(), String> {
+    let at = format!("http://{}", remote.unwrap_or(LOCAL));
+    let channel = tonic::transport::Endpoint::from_shared(at)
+        .map_err(|e| format!("not an address ({e})"))?
+        .connect_timeout(Duration::from_secs(if remote.is_some() { 4 } else { 2 }))
         .connect()
         .await
         .map_err(|e| format!("connect failed ({e})"))?;
@@ -359,8 +439,11 @@ async fn stream_once(live: &Arc<Mutex<Live>>, port_up: &Arc<AtomicBool>) -> Resu
     });
 
     loop {
-        if !port_up.load(Ordering::Relaxed) {
+        if remote.is_none() && !port_up.load(Ordering::Relaxed) {
             return Err("game closed the port".into());
+        }
+        if game_pc().as_deref() != remote {
+            return Err("the game PC changed".into());
         }
         match tokio::time::timeout(SILENT, stream.message()).await {
             Err(_) => return Err(format!("no data for {}s", SILENT.as_secs())),
@@ -606,6 +689,56 @@ mod stream50_tests {
             ins.update_at(&slow, at(k));
         }
         assert!(ins.server_degraded);
+    }
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::address;
+
+    #[test]
+    fn game_pc_addresses() {
+        assert_eq!(address("192.168.1.20").as_deref(), Some("192.168.1.20:2942"));
+        assert_eq!(address(" gamepc.local:2943 ").as_deref(), Some("gamepc.local:2943"));
+        assert_eq!(address("[fe80::1]").as_deref(), Some("[fe80::1]:2942"));
+        assert_eq!(address("[fe80::1]:3000").as_deref(), Some("[fe80::1]:3000"));
+        assert_eq!(address("fe80::1").as_deref(), Some("[fe80::1]:2942"));
+        // this PC is the default, and nonsense is nothing
+        for t in ["", "127.0.0.1", "localhost:2942", "http://x", "a b", "pc:0", "pc:80", "pc:99999", "pc;rm"] {
+            assert_eq!(address(t), None, "{t}");
+        }
+        assert_eq!(address("127.0.0.1:2943").as_deref(), Some("127.0.0.1:2943"), "this PC on another port");
+    }
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::keep_contract;
+    use serde_json::json;
+
+    #[test]
+    fn details_stay_between_revisions() {
+        let mut kept = None;
+        let frame = |d: serde_json::Value, rev: u32| json!({ "state": { "tracked_contract": { "revision": rev, "details": d } } });
+        // the first frame of revision 1 brings the details; the next ones only the revision
+        let mut f = frame(json!({ "title": "Deliver ore" }), 1);
+        keep_contract(&mut f, &mut kept);
+        let mut f = frame(json!(null), 1);
+        keep_contract(&mut f, &mut kept);
+        assert_eq!(f.pointer("/state/tracked_contract/details/title").and_then(|t| t.as_str()), Some("Deliver ore"));
+        // a new revision with its details replaces them
+        let mut f = frame(json!({ "title": "Deliver ore", "objectives_completed": 1 }), 2);
+        keep_contract(&mut f, &mut kept);
+        let mut f = frame(json!(null), 2);
+        keep_contract(&mut f, &mut kept);
+        assert_eq!(f.pointer("/state/tracked_contract/details/objectives_completed"), Some(&json!(1)));
+        // nothing tracked any more: forgotten
+        let mut f = json!({ "state": { "tracked_contract": null } });
+        keep_contract(&mut f, &mut kept);
+        assert!(kept.is_none());
+        let mut f = frame(json!(null), 3);
+        keep_contract(&mut f, &mut kept);
+        assert!(f.pointer("/state/tracked_contract/details").unwrap().is_null());
     }
 }
 

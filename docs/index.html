@@ -70,7 +70,7 @@
         <div class="kv"><small>Systems</small><strong class="blue">3</strong><span>Stanton, Pyro, Nyx</span></div>
         <div class="kv"><small>Refinery methods</small><strong>9</strong><span>Compared side by side</span></div>
         <div class="kv"><small>Blueprints</small><strong>857</strong><span>From missions, of 1,721 in all</span></div>
-        <div class="kv"><small>Telemetry</small><strong class="ok">Read-only</strong><span>Keys send only what you press</span></div>
+        <div class="kv"><small>Telemetry</small><strong class="ok">Your hands only</strong><span>Only what you press or say</span></div>
       </div>
     </section>
 
@@ -80,7 +80,7 @@
         <h2>More awareness.<br><em>Less tab switching.</em></h2>
         <div>
           <p class="section-lede">Star-Panel keeps what you need in one place, so you can stay on flying, mining, salvaging, crafting and exploring.</p>
-          <p class="muted">It reads Star Citizen's local telemetry and log files on your own PC. It does not talk to CIG's servers or play for you. OpenDeck keys send only the game key you press.</p>
+          <p class="muted">It reads Star Citizen's local telemetry and log files on your own PC. It does not talk to CIG's servers or play for you. Deck keys and voice commands send only what you press or say: the key, or on 5.0 the game's own action for it.</p>
         </div>
       </div>
     </section>
@@ -154,7 +154,7 @@
         <article class="plate feature">
           <div class="plate-head"><span class="tab">Blueprints</span></div>
           <h3>Know where every blueprint comes from.</h3>
-          <p>Blueprints you receive are logged as you play. Browse the catalog, see which missions give each one, and plan a craft with your materials' quality.</p>
+          <p>Blueprints you receive are logged as you play. Each one shows the item, rendered from the game's own models, with its size, grade, class, description and stats. See which missions give it, and plan a craft with your materials' quality.</p>
           <div class="demo rows">
             <div><span>P4-AR fire rate</span><span class="val blue">850.82 rpm</span></div>
             <div class="dimrow"><span>Iron 758 counts as</span><span class="num">710</span></div>
@@ -165,7 +165,7 @@
         <article class="plate feature">
           <div class="plate-head"><span class="tab">Wikelo</span></div>
           <h3>Bring everything on the first trip.</h3>
-          <p>A checklist for each of Wikelo's trades, 76 in all. Every trade keeps its own count, so nothing is promised twice, and one list shows all you still have to find.</p>
+          <p>A checklist for each of Wikelo's trades, 76 in all, with a picture of the reward and what Wikelo says about it. Every trade keeps its own count, so nothing is promised twice, and one list shows all you still have to find.</p>
           <div class="demo rows">
             <div class="sub">Mirai Guardian Wikelo War Special</div>
             <div><span>Ace Interceptor Helmet</span><span class="val ok">10 / 10</span></div>
@@ -184,7 +184,7 @@
         <article class="plate feature">
           <div class="plate-head"><span class="tab">Voice</span><span class="tag">Linux</span></div>
           <h3>Say it, and your key is pressed.</h3>
-          <p>Say "computer, lower the landing gear" and Star-Panel presses your own key for it. 133 commands you can reword, training for your voice, and a deck key to talk. It all runs on your PC: no sound is saved or sent.</p>
+          <p>Say "computer, lower the landing gear" and Star-Panel presses your own key for it, or on 5.0 has the game do it. 168 commands you can reword, training for your voice, and a deck key to talk. It all runs on your PC: no sound is saved or sent.</p>
           <div class="demo rows">
             <div class="sub">What it heard</div>
             <div><span>lower the landing gear</span><span class="val">N</span></div>
@@ -235,8 +235,8 @@
           <figcaption><span class="tab">Refinery</span> Methods and returns</figcaption>
         </figure>
         <figure class="plate shot">
-          <a href="images/blueprints.png" target="_blank" rel="noopener"><img src="images/blueprints.png" alt="Star-Panel blueprint list" loading="lazy"></a>
-          <figcaption><span class="tab">Blueprints</span> Rewards and missions</figcaption>
+          <a href="images/blueprints.png" target="_blank" rel="noopener"><img src="images/blueprints.png" alt="Star-Panel blueprint list with an item card: picture, size, grade, class and description" loading="lazy"></a>
+          <figcaption><span class="tab">Blueprints</span> Items, rewards and missions</figcaption>
         </figure>
         <figure class="plate shot">
           <a href="images/craft-view.png" target="_blank" rel="noopener"><img src="images/craft-view.png" alt="Star-Panel craft planner" loading="lazy"></a>
@@ -267,12 +267,12 @@
         <div class="plate trust-copy">
           <span class="tab">How it works</span>
           <h2>Your data stays<br><em>on your machine.</em></h2>
-          <p>Star-Panel reads the telemetry and log files the game writes on your PC. It does not connect to CIG's servers, change game files or play for you. Deck keys act only when you press them.</p>
+          <p>Star-Panel reads the telemetry and log files the game writes on your PC. It does not connect to CIG's servers, change game files or play for you. Deck keys and voice commands act only when you press or say them, as a key or, on 5.0 with Game Telemetry Actions on, as the game's own action.</p>
           <a class="link" href="https://github.com/Narack1735/Star-Panel#notes" target="_blank" rel="noopener">Read the technical notes ↗</a>
         </div>
         <div class="plate points">
           <div><span class="tab">01</span><div><b>Local telemetry</b><p>Reads what the game writes on your PC.</p></div></div>
-          <div><span class="tab">02</span><div><b>Read-only</b><p>No contact with CIG's servers and no automation.</p></div></div>
+          <div><span class="tab">02</span><div><b>No automation</b><p>No contact with CIG's servers, and nothing done by itself.</p></div></div>
           <div><span class="tab">03</span><div><b>Windows + Linux</b><p>Packages for both.</p></div></div>
           <div><span class="tab">04</span><div><b>Community data</b><p>UEX Corp market prices, cached.</p></div></div>
         </div>
@@ -313,18 +313,12 @@
             <p>Star-Panel isn't code-signed yet, so SmartScreen warns about it like any new program from the internet. Click <b>More info</b>, then <b>Run anyway</b>. You only need to do this once.</p>
             <p>To skip the warning altogether: before unpacking, right-click the zip, choose <b>Properties</b>, tick <b>Unblock</b> and click <b>OK</b>.</p>
           </div>
-          <div class="win-note">
-            <b>Windows: "Virus detected"?</b>
-            <p>Some people get this when downloading 1.1.0, as <b>Trojan:Script/Ulthar.A!ml</b>. We think it's a false alarm: the <b>!ml</b> means a machine-learning guess, not a known virus. We've reported it to Microsoft and are waiting for their answer. Version 1.1.1 no longer contains the files we think caused it.</p>
-            <p>We've also applied to the <a class="link" href="https://signpath.org" target="_blank" rel="noopener">SignPath Foundation</a> for free code signing for open source projects. Until that's approved, Star-Panel for Windows is unsigned.</p>
-            <p>Please don't turn off your antivirus. If it blocks the download, wait for a cleared version, and <a class="link" href="https://github.com/Narack1735/Star-Panel/issues" target="_blank" rel="noopener">tell us the name it gives</a> (Windows Security, <b>Protection history</b>).</p>
-          </div>
           <p class="sign-link"><a class="link" href="code-signing.html">Code signing policy</a> · <a class="link" href="code-signing.html#privacy">Privacy</a></p>
           <details class="sums">
             <summary>Check your download (SHA-256)</summary>
             <p>Windows: in PowerShell, run <code>Get-FileHash star-panel-windows.zip</code>. A match means you have the file we published.</p>
-            <p>Windows zip<br><code id="sha-windows">9efaaa95ea1b4e51f292c4988a67ecd8592f4c8886e7b3e9d4155698838caa14</code></p>
-            <p>Linux tar.gz<br><code id="sha-linux">28bcd6f5b5afd4112e9daa25acd5481d5c02318de437f014a6e620f840d8002c</code></p>
+            <p>Windows zip<br><code id="sha-windows">fe23a5de33bc2ab4f5582d997f4ec719d9e81342ac80cca248b39538dd81a81b</code></p>
+            <p>Linux tar.gz<br><code id="sha-linux">4b13a6b1ac5acd8cd9559d02f7c6bffa65844f9c2a8a351ad36bb7b03683da7c</code></p>
           </details>
         </div>
         <div class="download-icon">
