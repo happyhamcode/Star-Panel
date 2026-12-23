@@ -174,8 +174,7 @@ impl GameActions {
         None
     }
 
-    /// Never on (tests of the key presses).
-    #[cfg(test)]
+    /// Never on (tests of the key presses, and the tablet, which makes its own call to the game).
     pub fn idle() -> Self {
         Self::start_with(Source { address: Box::new(String::new), passphrase: Box::new(|| None), wanted: Box::new(|| false), switch: Box::new(|| None) })
     }

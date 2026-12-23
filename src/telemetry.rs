@@ -87,8 +87,8 @@ pub struct Live {
     events: VecDeque<(u64, String)>,
     /// every event ever received, so readers can tell which ones are new
     events_total: u64,
-    /// the game's data from another PC (Options > Game PC), and when it arrived
-    remote: Option<(Value, Instant)>,
+    /// the game's data from another Star-Panel (Options > Game PC), and when it arrived
+    peer: Option<(Value, Instant)>,
     /// the tracked contract's details: the game sends them once per revision ("keep the last
     /// details received", CIG's SDK), and frames after that carry only the revision
     contract: Option<Value>,
@@ -163,17 +163,17 @@ impl Live {
 
     /// Show another PC's game instead of this PC's (None: back to this PC's own).
     pub fn set_remote(&mut self, data: Option<Value>) {
-        self.remote = data.map(|v| (v, Instant::now()));
+        self.peer = data.map(|v| (v, Instant::now()));
     }
 
     /// Another PC's game is on screen (heard from lately).
     #[cfg(test)]
     pub fn has_remote(&self) -> bool {
-        self.remote.as_ref().is_some_and(|(_, at)| at.elapsed() <= REMOTE_STALE)
+        self.peer.as_ref().is_some_and(|(_, at)| at.elapsed() <= REMOTE_STALE)
     }
 
     pub fn to_value(&self) -> Value {
-        if let Some((v, at)) = &self.remote {
+        if let Some((v, at)) = &self.peer {
             if at.elapsed() <= REMOTE_STALE {
                 return v.clone();
             }
@@ -771,7 +771,7 @@ mod tests {
         live.set_remote(Some(theirs.clone()));
         assert_eq!(live.to_value(), theirs);
         // the link went quiet: no stale data shown as live
-        live.remote.as_mut().unwrap().1 = Instant::now().checked_sub(Duration::from_secs(30)).unwrap();
+        live.peer.as_mut().unwrap().1 = Instant::now().checked_sub(Duration::from_secs(30)).unwrap();
         assert_eq!(live.to_value()["connected"], false);
         live.set_remote(Some(theirs));
         assert_eq!(live.own_value()["connected"], false, "a tablet on this PC must not see the other PC's ship");

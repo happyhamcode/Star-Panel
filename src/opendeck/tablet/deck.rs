@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 /// The key presser, as the plugin makes it. `None`: open the real virtual keyboard on first use.
 pub(super) fn input(keyboard: Option<Box<dyn KeySink>>, bindings: Bindings) -> Input {
-    Input { keyboard, bindings, held: HashMap::new(), taps: Default::default(), tap_down: None, tap_next: None, hold_until: HashMap::new(), powered: None, voice: Default::default(), voice_state: Value::Null }
+    Input { keyboard, bindings, held: HashMap::new(), taps: Default::default(), tap_down: None, tap_next: None, hold_until: HashMap::new(), powered: None, voice: Default::default(), voice_state: Value::Null, actions: crate::actions::GameActions::idle(), charging: HashMap::new() }
 }
 
 /// The look of the tablet's key pictures, whatever the PC's own deck is set to: the glass HUD, which
