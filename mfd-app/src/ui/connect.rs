@@ -6,7 +6,7 @@ use std::net::{IpAddr, SocketAddr};
 use eframe::egui::{self, Button, RichText};
 use mfd_proto::PORT;
 
-use super::{App, Screen, DIM, INFO, WARN};
+use super::{pal, App, Screen};
 use crate::net::Cmd;
 
 enum Do {
@@ -21,10 +21,10 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
     egui::CentralPanel::default().show(ctx, |ui| {
         ui.vertical_centered(|ui| {
             ui.add_space(ui.available_height() * 0.08);
-            ui.label(RichText::new("STAR-PANEL MFD").size(30.0).color(INFO));
+            ui.label(RichText::new("STAR-PANEL MFD").size(30.0).color(pal().info));
             ui.add_space(16.0);
             if let Some(n) = &app.notice {
-                ui.label(RichText::new(n).color(WARN));
+                ui.label(RichText::new(n).color(pal().warn));
                 ui.add_space(8.0);
             }
             match &app.screen {
@@ -37,7 +37,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 Screen::Keypad(typed) => keypad(ui, typed, &mut todo),
                 _ => {
-                    ui.label(RichText::new("On the PC: Star-Panel, Options, Tablet: on. Then tap your PC here.").color(DIM));
+                    ui.label(RichText::new("On the PC: Star-Panel, Options, Tablet: on. Then tap your PC here.").color(pal().dim));
                     ui.add_space(12.0);
                     if app.found.is_empty() {
                         ui.label("Looking for your PC…");

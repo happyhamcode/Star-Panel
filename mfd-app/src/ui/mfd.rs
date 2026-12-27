@@ -9,7 +9,7 @@ use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Sense,
 use mfd_proto::{PageId, Pressed, Slot, ToPc, ToTablet, Vitals};
 
 use super::touch::{bezel_rects, centre_rect, Phase, Touches};
-use super::{BAD, BG, DIM, INFO, LINE, OK, PANEL, TEXT, WARN};
+use super::pal;
 use crate::net::Cmd;
 
 const TABS: f32 = 54.0;
@@ -66,11 +66,11 @@ fn chip_rects(area: Rect) -> Vec<Rect> {
 /// The colour and short word for what a press came to.
 fn flash_style(how: Pressed) -> (Color32, String) {
     match how {
-        Pressed::Game => (INFO, "SENT TO GAME".into()),
-        Pressed::Key => (TEXT, "KEY PRESSED".into()),
-        Pressed::NoKey => (BAD, "NO KEY BOUND".into()),
-        Pressed::Refused(code) => (WARN, format!("GAME: {}", refusal(code))),
-        Pressed::Skipped => (WARN, "ALREADY ON".into()),
+        Pressed::Game => (pal().info, "SENT TO GAME".into()),
+        Pressed::Key => (pal().text, "KEY PRESSED".into()),
+        Pressed::NoKey => (pal().bad, "NO KEY BOUND".into()),
+        Pressed::Refused(code) => (pal().warn, format!("GAME: {}", refusal(code))),
+        Pressed::Skipped => (pal().warn, "ALREADY ON".into()),
     }
 }
 
@@ -201,10 +201,10 @@ impl Mfd {
         ctx.request_repaint_after(Duration::from_millis(500)); // the clock
 
         let mut leave = false;
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG)).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(pal().bg)).show(ctx, |ui| {
             let p = ui.painter();
             // a faint grid, like the glass of an MFD
-            let grid = Stroke::new(1.0_f32, Color32::from_rgb(0x08, 0x12, 0x1a));
+            let grid = Stroke::new(1.0_f32, pal().grid);
             let mut x = screen.left();
             while x < screen.right() {
                 p.line_segment([pos2(x, screen.top()), pos2(x, body.bottom())], grid);
@@ -222,13 +222,13 @@ impl Mfd {
                 let said = self.flash.get(slot).map(|(how, _)| flash_style(*how));
                 // the line from the button to the screen, as on a real MFD
                 let (from, to) = if r.center().x < middle.center().x { (r.right(), middle.left()) } else { (middle.right(), r.left()) };
-                p.line_segment([pos2(from, r.center().y), pos2(to, r.center().y)], Stroke::new(1.5_f32, if held { INFO } else { LINE }));
+                p.line_segment([pos2(from, r.center().y), pos2(to, r.center().y)], Stroke::new(1.5_f32, if held { pal().info } else { pal().line }));
                 let edge = match (&said, held) {
                     (Some((c, _)), _) => *c,
-                    (None, true) => INFO,
-                    _ => LINE,
+                    (None, true) => pal().info,
+                    _ => pal().line,
                 };
-                let fill = if held { Color32::from_rgb(0x0c, 0x30, 0x42) } else { PANEL };
+                let fill = if held { pal().held } else { pal().panel };
                 panel(p, *r, 10.0, fill, Stroke::new(if held || said.is_some() { 3.0_f32 } else { 1.5_f32 }, edge));
                 if let Some(t) = self.pictures.get(slot) {
                     let tint = if self.online { Color32::WHITE } else { Color32::from_gray(90) };
@@ -237,13 +237,13 @@ impl Mfd {
                 if let Some((c, word)) = said {
                     // over the bottom of the picture, wide enough to read and short enough not to hide it
                     let band = Rect::from_min_max(pos2(r.left(), r.bottom() - 22.0), r.max);
-                    p.rect_filled(band, 0.0, Color32::from_rgba_unmultiplied(4, 8, 13, 235));
+                    p.rect_filled(band, 0.0, pal().bg.gamma_multiply(0.92));
                     p.text(band.center(), Align2::CENTER_CENTER, word, FontId::monospace(11.0), c);
                 }
             }
 
-            panel(p, middle, 22.0, Color32::from_rgb(0x06, 0x0d, 0x14), Stroke::new(1.5_f32, LINE));
-            brackets(p, middle.shrink(5.0), 16.0, Stroke::new(2.0_f32, INFO));
+            panel(p, middle, 22.0, pal().glass, Stroke::new(1.5_f32, pal().line));
+            brackets(p, middle.shrink(5.0), 16.0, Stroke::new(2.0_f32, pal().info));
             self.centre(p, middle.shrink(18.0));
             if self.ask_open {
                 self.ask_view(ui, middle.shrink(18.0), cmd);
@@ -254,8 +254,8 @@ impl Mfd {
             let tab = |ui: &mut egui::Ui, i: usize, label: &str, on: bool| {
                 let r = Rect::from_min_size(pos2(tabs.left() + i as f32 * width, tabs.top()), vec2(width, tabs.height())).shrink2(vec2(3.0, 5.0));
                 let hit = ui.interact(r, ui.id().with(("tab", i)), Sense::click());
-                panel(ui.painter(), r, 8.0, if on { INFO } else { PANEL }, Stroke::new(1.5_f32, if on { INFO } else { LINE }));
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::monospace(12.5), if on { BG } else { TEXT });
+                panel(ui.painter(), r, 8.0, if on { pal().info } else { pal().panel }, Stroke::new(1.5_f32, if on { pal().info } else { pal().line }));
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::monospace(12.5), if on { pal().bg } else { pal().text });
                 hit.clicked()
             };
             for (i, page) in PageId::ALL.into_iter().enumerate() {
@@ -286,9 +286,9 @@ impl Mfd {
             let hit = ui.interact(r, ui.id().with(("ask", label)), Sense::click());
             let busy = self.asking.is_some();
             let mine = self.asking.as_ref().is_some_and(|(q, _)| q == question);
-            let edge = if mine { INFO } else { LINE };
-            panel(ui.painter(), r, 8.0, if mine { Color32::from_rgb(0x0c, 0x30, 0x42) } else { PANEL }, Stroke::new(1.5_f32, edge));
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::monospace(14.0), if busy && !mine { DIM } else { TEXT });
+            let edge = if mine { pal().info } else { pal().line };
+            panel(ui.painter(), r, 8.0, if mine { pal().held } else { pal().panel }, Stroke::new(1.5_f32, edge));
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::monospace(14.0), if busy && !mine { pal().dim } else { pal().text });
             if hit.clicked() && self.online && !busy {
                 self.answer = None;
                 self.asking = Some((question.to_string(), Instant::now()));
@@ -299,20 +299,20 @@ impl Mfd {
             ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
         let box_ = Rect::from_min_max(pos2(area.left(), top.top() + 2.0 * 46.0 + 18.0), area.max);
-        panel(ui.painter(), box_, 14.0, PANEL, Stroke::new(1.0_f32, LINE));
+        panel(ui.painter(), box_, 14.0, pal().panel, Stroke::new(1.0_f32, pal().line));
         let inside = box_.shrink(14.0);
         let (question, body, tag, colour) = match (&self.asking, &self.answer) {
-            (Some((q, _)), _) => (q.as_str(), "ASKING…".to_string(), "", INFO),
-            (None, Some((q, t, ai, ok))) => (q.as_str(), t.clone(), if !ok { "NO ANSWER" } else if *ai { "WORDED BY A MODEL FROM MELFINA'S NOTES" } else { "MELFINA'S OWN ANSWER" }, if *ok { TEXT } else { WARN }),
-            _ => ("", "Tap a question.".to_string(), "", DIM),
+            (Some((q, _)), _) => (q.as_str(), "ASKING…".to_string(), "", pal().info),
+            (None, Some((q, t, ai, ok))) => (q.as_str(), t.clone(), if !ok { "NO ANSWER" } else if *ai { "WORDED BY A MODEL FROM MELFINA'S NOTES" } else { "MELFINA'S OWN ANSWER" }, if *ok { pal().text } else { pal().warn }),
+            _ => ("", "Tap a question.".to_string(), "", pal().dim),
         };
         let p = ui.painter();
-        p.text(inside.left_top(), Align2::LEFT_TOP, question.to_uppercase(), FontId::monospace(12.0), DIM);
+        p.text(inside.left_top(), Align2::LEFT_TOP, question.to_uppercase(), FontId::monospace(12.0), pal().dim);
         let mut job = egui::text::LayoutJob::simple(body, FontId::proportional(24.0), colour, inside.width());
         job.wrap.max_rows = ((inside.height() - 52.0) / 28.0).max(1.0) as usize;
         let galley = p.layout_job(job);
         p.galley(inside.left_top() + vec2(0.0, 22.0), galley, colour);
-        p.text(inside.left_bottom(), Align2::LEFT_BOTTOM, tag, FontId::monospace(12.0), if colour == WARN { WARN } else { INFO });
+        p.text(inside.left_bottom(), Align2::LEFT_BOTTOM, tag, FontId::monospace(12.0), if colour == pal().warn { pal().warn } else { pal().info });
     }
 
     /// The PC's time and date, counted on since it last said.
@@ -326,22 +326,22 @@ impl Mfd {
     fn centre(&self, p: &egui::Painter, area: Rect) {
         // the header: the PC on the left, the page in the middle, how it stands on the right
         let banner = match (self.online, self.game) {
-            (false, _) => Some(("NO PC: TRYING AGAIN", BAD)),
-            (true, false) => Some(("WAITING FOR GAME", WARN)),
+            (false, _) => Some(("NO PC: TRYING AGAIN", pal().bad)),
+            (true, false) => Some(("WAITING FOR GAME", pal().warn)),
             _ => None,
         };
-        p.text(area.left_top(), Align2::LEFT_TOP, self.pc.to_uppercase(), FontId::monospace(13.0), DIM);
+        p.text(area.left_top(), Align2::LEFT_TOP, self.pc.to_uppercase(), FontId::monospace(13.0), pal().dim);
         if self.ask_open {
-            p.text(area.center_top() - vec2(0.0, 4.0), Align2::CENTER_TOP, "ASK", FontId::proportional(26.0), INFO);
+            p.text(area.center_top() - vec2(0.0, 4.0), Align2::CENTER_TOP, "ASK", FontId::proportional(26.0), pal().info);
         } else if let Some(page) = self.page {
-            p.text(area.center_top() - vec2(0.0, 4.0), Align2::CENTER_TOP, page.label(), FontId::proportional(26.0), INFO);
+            p.text(area.center_top() - vec2(0.0, 4.0), Align2::CENTER_TOP, page.label(), FontId::proportional(26.0), pal().info);
         }
         let nav = self.vitals.is_some_and(|v| v.nav);
-        let (state, colour) = banner.unwrap_or(if nav { ("NAV MODE", INFO) } else { ("GAME LINKED", OK) });
+        let (state, colour) = banner.unwrap_or(if nav { ("NAV MODE", pal().info) } else { ("GAME LINKED", pal().ok) });
         p.text(area.right_top(), Align2::RIGHT_TOP, state, FontId::monospace(13.0), colour);
         let (time, date) = self.clock_text();
-        p.text(area.right_top() + vec2(0.0, 16.0), Align2::RIGHT_TOP, format!("{time}  {date}"), FontId::monospace(13.0), TEXT);
-        p.line_segment([pos2(area.left(), area.top() + 30.0), pos2(area.right(), area.top() + 30.0)], Stroke::new(1.0_f32, LINE));
+        p.text(area.right_top() + vec2(0.0, 16.0), Align2::RIGHT_TOP, format!("{time}  {date}"), FontId::monospace(13.0), pal().text);
+        p.line_segment([pos2(area.left(), area.top() + 30.0), pos2(area.right(), area.top() + 30.0)], Stroke::new(1.0_f32, pal().line));
 
         if self.ask_open {
             return; // the ASK screen is drawn over the rest
@@ -352,7 +352,7 @@ impl Mfd {
         let start = area.center().x - side * self.tiles.len() as f32 / 2.0;
         for (i, slot) in self.tiles.iter().enumerate() {
             let r = Rect::from_min_size(pos2(start + i as f32 * side, area.bottom() - side), vec2(side, side)).shrink(4.0);
-            panel(p, r, 8.0, PANEL, Stroke::new(1.0_f32, LINE));
+            panel(p, r, 8.0, pal().panel, Stroke::new(1.0_f32, pal().line));
             if let Some(t) = self.pictures.get(slot) {
                 p.image(t.id(), r.shrink(2.0), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
@@ -373,9 +373,9 @@ fn readouts(v: &Vitals) -> [(&'static str, String); 3] {
 
 fn level_colour(x: f32) -> Color32 {
     match x {
-        x if x <= 0.15 => BAD,
-        x if x <= 0.4 => WARN,
-        _ => INFO,
+        x if x <= 0.15 => pal().bad,
+        x if x <= 0.4 => pal().warn,
+        _ => pal().info,
     }
 }
 
@@ -410,11 +410,11 @@ fn dial_angle(level: f32) -> f32 {
 
 /// A round gauge: the level as a lit arc and a needle, the number inside, the name beneath.
 fn gauge(p: &egui::Painter, c: Pos2, r: f32, label: &str, value: Option<f32>) {
-    stroke_arc(p, c, r, -135.0, 135.0, 7.0, LINE);
+    stroke_arc(p, c, r, -135.0, 135.0, 7.0, pal().line);
     for tick in 0..=4 {
         let a = dial_angle(tick as f32 / 4.0).to_radians();
         let dir = vec2(a.sin(), -a.cos());
-        p.line_segment([c + dir * (r - 12.0), c + dir * (r + 5.0)], Stroke::new(1.5_f32, DIM));
+        p.line_segment([c + dir * (r - 12.0), c + dir * (r + 5.0)], Stroke::new(1.5_f32, pal().dim));
     }
     if let Some(x) = value {
         let colour = level_colour(x);
@@ -423,12 +423,12 @@ fn gauge(p: &egui::Painter, c: Pos2, r: f32, label: &str, value: Option<f32>) {
         }
         let a = dial_angle(x).to_radians();
         let dir = vec2(a.sin(), -a.cos());
-        p.line_segment([c + dir * (r * 0.25), c + dir * (r - 14.0)], Stroke::new(3.0_f32, TEXT));
+        p.line_segment([c + dir * (r * 0.25), c + dir * (r - 14.0)], Stroke::new(3.0_f32, pal().text));
         p.circle_filled(c, 5.0, colour);
     }
     let text = value.map_or("—".to_string(), |x| format!("{:.0}%", x * 100.0));
-    p.text(c + vec2(0.0, r * 0.52), Align2::CENTER_CENTER, text, FontId::monospace(17.0), TEXT);
-    p.text(c + vec2(0.0, r + 14.0), Align2::CENTER_CENTER, label, FontId::monospace(13.0), DIM);
+    p.text(c + vec2(0.0, r * 0.52), Align2::CENTER_CENTER, text, FontId::monospace(17.0), pal().text);
+    p.text(c + vec2(0.0, r + 14.0), Align2::CENTER_CENTER, label, FontId::monospace(13.0), pal().dim);
 }
 
 /// NAV mode: the quantum fuel is the big dial; the hull, the hydrogen and a line of shield levels
@@ -440,9 +440,9 @@ fn nav_view(p: &egui::Painter, area: Rect, v: &Vitals) {
 
     let right = Rect::from_min_max(pos2(area.center().x + 16.0, area.top()), pos2(area.right(), area.bottom() - 26.0));
     let text = v.hull.map_or("HULL  —".to_string(), |x| format!("HULL  {:.0}%", x * 100.0));
-    p.text(right.left_top(), Align2::LEFT_TOP, text, FontId::monospace(16.0), TEXT);
+    p.text(right.left_top(), Align2::LEFT_TOP, text, FontId::monospace(16.0), pal().text);
     let track = Rect::from_min_size(pos2(right.left(), right.top() + 22.0), vec2(right.width(), 14.0));
-    p.rect_filled(track, 0.0, LINE);
+    p.rect_filled(track, 0.0, pal().line);
     if let Some(x) = v.hull {
         p.rect_filled(Rect::from_min_size(track.min, vec2(track.width() * x, track.height())), 0.0, level_colour(x));
     }
@@ -450,7 +450,7 @@ fn nav_view(p: &egui::Painter, area: Rect, v: &Vitals) {
     gauge(p, pos2(right.center().x, track.bottom() + 14.0 + dial), dial, "HYDROGEN", v.hydrogen);
 
     let levels: Vec<String> = ["F", "B", "L", "R"].iter().zip(v.shields).map(|(n, x)| format!("{n} {}", x.map_or("—".to_string(), |x| format!("{:.0}", x * 100.0)))).collect();
-    p.text(pos2(area.center().x, area.bottom() - 6.0), Align2::CENTER_BOTTOM, format!("SHIELDS  {}", levels.join("   ")), FontId::monospace(14.0), DIM);
+    p.text(pos2(area.center().x, area.bottom() - 6.0), Align2::CENTER_BOTTOM, format!("SHIELDS  {}", levels.join("   ")), FontId::monospace(14.0), pal().dim);
 }
 
 /// Readouts across the top; the shields as four curved arcs round the ship as on the game's own
@@ -461,8 +461,8 @@ fn ship(p: &egui::Painter, area: Rect, v: &Vitals) {
     let cell = area.width() / 3.0;
     for (i, (label, value)) in cells.into_iter().enumerate() {
         let c = pos2(area.left() + cell * (i as f32 + 0.5), area.top());
-        p.text(c, Align2::CENTER_TOP, label, small.clone(), DIM);
-        p.text(c + vec2(0.0, 16.0), Align2::CENTER_TOP, value, FontId::proportional(30.0), TEXT);
+        p.text(c, Align2::CENTER_TOP, label, small.clone(), pal().dim);
+        p.text(c + vec2(0.0, 16.0), Align2::CENTER_TOP, value, FontId::proportional(30.0), pal().text);
     }
     let area = Rect::from_min_max(pos2(area.left(), area.top() + 62.0), area.max);
     if v.nav {
@@ -475,18 +475,18 @@ fn ship(p: &egui::Painter, area: Rect, v: &Vitals) {
     let r = (ring.width().min(ring.height()) / 2.0 - 30.0).max(24.0);
     // the ship, nose up
     let ship_shape = vec![c + vec2(0.0, -r * 0.42), c + vec2(r * 0.26, r * 0.34), c + vec2(0.0, r * 0.2), c + vec2(-r * 0.26, r * 0.34)];
-    p.add(Shape::convex_polygon(ship_shape, PANEL, Stroke::new(1.5_f32, DIM)));
+    p.add(Shape::convex_polygon(ship_shape, pal().panel, Stroke::new(1.5_f32, pal().dim)));
     // front, right, back, left: where each arc sits (v.shields is front, back, left, right)
     for (i, middle) in [(0, 0.0), (3, 90.0), (1, 180.0), (2, 270.0)] {
         let Some(x) = v.shields[i] else { continue };
-        stroke_arc(p, c, r, middle - SHIELD_HALF, middle + SHIELD_HALF, 9.0, LINE);
-        stroke_arc(p, c, r - 13.0, middle - SHIELD_HALF + 6.0, middle + SHIELD_HALF - 6.0, 1.5, LINE);
+        stroke_arc(p, c, r, middle - SHIELD_HALF, middle + SHIELD_HALF, 9.0, pal().line);
+        stroke_arc(p, c, r - 13.0, middle - SHIELD_HALF + 6.0, middle + SHIELD_HALF - 6.0, 1.5, pal().line);
         let (a, b) = shield_span(middle, x);
         if b > a {
             stroke_arc(p, c, r, a, b, 9.0, level_colour(x));
         }
         let at = middle.to_radians();
-        p.text(c + vec2(at.sin(), -at.cos()) * (r + 17.0), Align2::CENTER_CENTER, format!("{:.0}", x * 100.0), FontId::monospace(15.0), TEXT);
+        p.text(c + vec2(at.sin(), -at.cos()) * (r + 17.0), Align2::CENTER_CENTER, format!("{:.0}", x * 100.0), FontId::monospace(15.0), pal().text);
     }
     for (i, label) in [(4, "TOP"), (5, "BOTTOM")] {
         if let Some(x) = v.shields[i] {
@@ -498,9 +498,9 @@ fn ship(p: &egui::Painter, area: Rect, v: &Vitals) {
     // the hull stays a bar; the two fuels are gauges
     let right = Rect::from_min_max(pos2(area.center().x + 16.0, area.top()), area.max);
     let text = v.hull.map_or("HULL  —".to_string(), |x| format!("HULL  {:.0}%", x * 100.0));
-    p.text(right.left_top(), Align2::LEFT_TOP, text, FontId::monospace(16.0), TEXT);
+    p.text(right.left_top(), Align2::LEFT_TOP, text, FontId::monospace(16.0), pal().text);
     let track = Rect::from_min_size(pos2(right.left(), right.top() + 22.0), vec2(right.width(), 14.0));
-    p.rect_filled(track, 0.0, LINE);
+    p.rect_filled(track, 0.0, pal().line);
     if let Some(x) = v.hull {
         p.rect_filled(Rect::from_min_size(track.min, vec2(track.width() * x, track.height())), 0.0, level_colour(x));
     }

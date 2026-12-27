@@ -132,6 +132,12 @@ make `ask.json` in Star-Panel's config folder:
 - If the model fails or runs out of free calls, Melfina's own short answer is shown with the reason. One question at a time.
 - Melfina's data comes from sources with their own terms (personal use only); Star-Panel does not ship any of it.
 
+## Themes
+
+The tablet takes the PC's **deck style** (Industrial, Cockpit steel, Glass HUD, Retro CRT, Modern): the key
+pictures are drawn in it and the screen's colours follow. Change it on the PC (the window's "Deck style" menu) and the
+tablet restyles within a second. Until the PC says, the tablet shows the Glass HUD.
+
 ## The clock
 
 The screen's header shows the PC's real-world time and date (seconds included), in the PC's own time zone. The PC

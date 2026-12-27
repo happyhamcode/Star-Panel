@@ -22,10 +22,6 @@ pub(super) fn input(keyboard: Option<Box<dyn KeySink>>, bindings: Bindings) -> I
     Input { keyboard, bindings, held: HashMap::new(), taps: Default::default(), tap_down: None, tap_next: None, hold_until: HashMap::new(), powered: None, voice: Default::default(), voice_state: Value::Null, actions: crate::actions::GameActions::idle(), charging: HashMap::new() }
 }
 
-/// The look of the tablet's key pictures, whatever the PC's own deck is set to: the glass HUD, which
-/// sits closest to the game's own screens.
-const TABLET_STYLE: &str = "hud";
-
 /// The tablet's own page: thirteen buttons and two readouts. Nothing here ends a flight (no eject,
 /// emergency exit or self-destruct), and every button is a single press.
 const SYSTEMS: [(&str, &str); 15] = [
@@ -88,6 +84,9 @@ pub(super) struct VirtualDeck {
     sent_keys: HashMap<Slot, u64>,
     sent_vitals: Option<Option<Vitals>>,
     sent_status: Option<(bool, bool)>,
+    sent_theme: Option<String>,
+    /// the deck style to draw in (the PC's setting; a test swaps it)
+    style: fn() -> String,
     /// what became of the presses since the last tick, to tell the tablet
     pressed: Vec<ToTablet>,
 }
@@ -110,6 +109,8 @@ impl VirtualDeck {
             sent_keys: HashMap::new(),
             sent_vitals: None,
             sent_status: None,
+            sent_theme: None,
+            style: crate::deckstyle::current,
             pressed: Vec::new(),
         }
     }
@@ -230,7 +231,12 @@ impl VirtualDeck {
 
         let flash_on = (now.saturating_duration_since(self.start).as_millis() / 500).is_multiple_of(2);
         let state = State { live, snap, flash_on, ins: &self.insights, sess: &self.session };
-        self.icons.style = TABLET_STYLE.into();
+        let style = (self.style)();
+        if self.sent_theme.as_ref() != Some(&style) {
+            self.sent_theme = Some(style.clone());
+            out.push(ToTablet::Theme(style.clone()));
+        }
+        self.icons.style = style;
         for (i, (action, which)) in keys_of(self.page, self.nav).into_iter().enumerate() {
             let slot = Slot(i as u8);
             let img = match action.as_str() {
@@ -430,8 +436,27 @@ mod tests {
     }
 
     #[test]
-    fn the_tablet_always_draws_in_the_glass_hud_style() {
-        assert!(crate::deckstyle::valid(TABLET_STYLE));
+    fn the_styles_the_tablet_knows_are_the_decks_styles() {
+        let decks: Vec<&str> = crate::deckstyle::STYLES.iter().map(|(id, _)| *id).collect();
+        assert_eq!(decks, mfd_proto::STYLES);
+    }
+
+    #[test]
+    fn the_tablet_draws_in_the_decks_style_and_is_told_when_it_changes() {
+        let (mut d, _) = deck();
+        d.set_auto(false); // the page stays put
+        d.style = || "crt".into();
+        let first = d.tick(&crate::telemetry::sample_50(false), &snap(), Instant::now());
+        assert_eq!(first.iter().filter(|m| **m == ToTablet::Theme("crt".into())).count(), 1);
+        let pictures = |m: &[ToTablet]| m.iter().filter(|m| matches!(m, ToTablet::Picture { .. })).count();
+        assert!(pictures(&first) > 0);
+        let again = d.tick(&crate::telemetry::sample_50(false), &snap(), Instant::now());
+        assert!(!again.iter().any(|m| matches!(m, ToTablet::Theme(_))), "said once");
+        // another style: told again, and every picture is drawn afresh in it
+        d.style = || "steel".into();
+        let changed = d.tick(&crate::telemetry::sample_50(false), &snap(), Instant::now());
+        assert!(changed.contains(&ToTablet::Theme("steel".into())));
+        assert_eq!(pictures(&changed), pictures(&first), "{} vs {}", pictures(&changed), pictures(&first));
     }
 
     #[test]

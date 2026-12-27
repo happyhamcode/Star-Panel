@@ -6,7 +6,10 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 /// Bumped whenever a message changes. `Hello` must stay the first variant of both enums with the
 /// same fields, so that two different versions can still tell each other apart.
-pub const VERSION: u32 = 6;
+/// The deck styles the PC can send as `ToTablet::Theme`, in the order the PC lists them.
+pub const STYLES: [&str; 5] = ["mfd", "steel", "hud", "crt", "modern"];
+
+pub const VERSION: u32 = 7;
 pub const PORT: u16 = 7943;
 
 /// The deck's pages, as deckbuild.rs names them.
@@ -104,6 +107,8 @@ pub enum ToTablet {
     Answer { question: String, text: String, ai: bool, ok: bool },
     /// the PC's wall clock: unix seconds and its offset from UTC in seconds (the tablet counts on from here)
     Clock { unix: i64, offset: i32 },
+    /// the PC's deck style ("mfd", "steel", "hud", "crt", "modern"): the screen takes its colours from it
+    Theme(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -152,7 +157,7 @@ mod tests {
 
     #[test]
     fn the_version_moved_with_the_wire_format() {
-        assert_eq!(VERSION, 6);
+        assert_eq!(VERSION, 7);
     }
 
     #[test]
