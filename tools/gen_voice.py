@@ -136,6 +136,18 @@ def speak(voice, text, cfg, style=None):
     return intercom(pcm, rate, **{k: v for k, v in style.items() if k != 'lift'}), rate
 
 
+def match_loudness(pcm, target_db=-12.5, ceiling=0.9):
+    """Bring the speech (samples above 2% of full scale) to the loudness Betty's clips have, so no
+    voice is quieter than another, but never past `ceiling` at the peak."""
+    x = pcm.astype(np.float64) / 32768.0
+    talk = x[np.abs(x) > 0.02]
+    if len(talk) == 0:
+        return pcm
+    gain = 10 ** (target_db / 20) / np.sqrt((talk ** 2).mean())
+    gain = min(gain, ceiling / np.max(np.abs(x)))
+    return (x * gain * 32767).astype(np.int16)
+
+
 def write(path, pcm, rate):
     with wave.open(path, "wb") as w:
         w.setnchannels(1)
@@ -157,7 +169,8 @@ def main():
         g = key in GPWS_KEYS
         who = "gpws" if g else "betty"
         text = LINES[key] if g else urgent(LINES[key])
-        return speak(gpws if g else betty, text, cfgs[who], styles[who])
+        pcm, rate = speak(gpws if g else betty, text, cfgs[who], styles[who])
+        return (match_loudness(pcm) if g else pcm), rate
     if "--samples" in sys.argv:
         parts, rate = [], None
         for key in SAMPLES:
